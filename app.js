@@ -1,5 +1,7 @@
 // UI. La plata se calcula en logic.js.
 const KEY = 'plata-viaje-v1';
+// Clave pública VAPID; la privada está en el secret VAPID_PRIVATE del repo (ver .github/workflows/recordatorios.yml)
+const VAPID = 'BFxT9mz3_zt7sUOezUlzHq_NaDZvvSq4F0BEIg5iYHq_PNGq6RXoyWn6T6Y3toau5hJxCP9PdAHbsCuY16sPb-Y';
 
 // Íconos de línea (24x24, estilo Lucide)
 const IC = {
@@ -30,6 +32,8 @@ const IC = {
   upload: '<path d="M12 3v12M7 10l5 5 5-5M20 14v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   userPlus: '<circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M19 8v6M16 11h6"/>',
 };
 const ic = (n, extra = '') => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true" ${extra}>${IC[n]}</svg>`;
@@ -99,7 +103,54 @@ function load() {
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch (e) { alert('¡No se pudo guardar! Exportá un backup YA. ' + e.message); }
+  saveForSW();
   render();
+}
+
+// Copia para el service worker, que arma el texto de los recordatorios (no puede leer localStorage)
+const saveForSW = () => self.caches?.open('plata-state')
+  .then(c => c.put('state.json', new Response(JSON.stringify(S)))).catch(() => {});
+
+let installEvt = null;
+const standalone = () => matchMedia('(display-mode: standalone)').matches;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; render(); });
+addEventListener('appinstalled', () => { installEvt = null; render(); });
+
+async function instalar() {
+  if (!installEvt) return;
+  installEvt.prompt();
+  await installEvt.userChoice;
+  installEvt = null;
+  render();
+}
+
+async function activarPush() {
+  try {
+    need(await Notification.requestPermission() === 'granted', 'Necesito permiso para mandarte notificaciones.');
+    const reg = await navigator.serviceWorker.ready;
+    const key = Uint8Array.from(atob(VAPID.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    S.pushSub = JSON.stringify(sub);
+    save();
+  } catch (e) { alert('No se pudo activar: ' + e.message); }
+}
+
+async function probarPush() {
+  try {
+    need(Notification.permission === 'granted', 'Primero activá los recordatorios.');
+    const [title, body] = reminderText(S, new Date().getHours() < 16 ? 'morning' : 'night', today());
+    await (await navigator.serviceWorker.ready).showNotification(title, { body, icon: 'icon-192.png', badge: 'icon-192.png' });
+  } catch (e) { alert(e.message); }
+}
+
+function pushUI() {
+  if (!('PushManager' in window) || !('serviceWorker' in navigator)) return '<div class="note">Este navegador no soporta notificaciones. Abrila desde Chrome.</div>';
+  if (Notification.permission === 'denied') return '<div class="note">Bloqueaste las notificaciones. Activalas en Ajustes de Android → Apps → Chrome → Notificaciones.</div>';
+  if (!S.pushSub) return `<button class="btn" data-act="push">${ic('bell')}Activar recordatorios</button>`;
+  return `
+    <button class="btn" data-act="copysub">Copiar código de activación</button>
+    <button class="btn ghost" data-act="testpush">${ic('bell')}Probar notificación</button>
+    <details class="note"><summary>Ver código</summary><textarea readonly rows="4">${esc(S.pushSub)}</textarea></details>`;
 }
 
 // ---------- movimientos ----------
@@ -156,6 +207,9 @@ function vInicio() {
     : `${total < 0 && /[1-9]/.test(int + (dec || '')) ? '-' : ''}${int}${dec ? `<span class="dec">,${dec}</span>` : ''}`;
 
   return `
+  ${installEvt && !standalone() ? `<div class="card banner">${tile('download', '#2F4BFF', '#EAEEFF', false)}
+    <span class="mid"><b>Instalá la app</b><small>Funciona sin internet y te manda recordatorios.</small></span>
+    <button class="pill" data-act="install">Instalar</button></div>` : ''}
   <section class="hero">
     <div class="head">
       <span class="lbl">Saldo total <button class="eye" data-act="hide" aria-label="${S.hide ? 'Mostrar' : 'Ocultar'} saldo">${ic(S.hide ? 'eyeOff' : 'eye')}</button></span>
@@ -235,7 +289,19 @@ function vAmigos() {
 
 function vAjustes() {
   return `
-  <div class="sec" style="margin-top:8px"><h2>Tasas de cambio</h2></div>
+  <div class="sec" style="margin-top:8px"><h2>App</h2></div>
+  <div class="card">
+    <div class="backup">${tile('download', '#2F4BFF', '#EAEEFF', false)}<div><b>${standalone() ? 'App instalada ✓' : 'Instalar en el celu'}</b>
+      <span class="note">${standalone() ? 'Ya la tenés en tu pantalla principal.' : installEvt ? 'Queda como una app más, con su ícono y sin barra del navegador.' : 'En Chrome: menú ⋮ → “Agregar a pantalla principal”.'}</span></div></div>
+    ${!standalone() && installEvt ? `<button class="btn" data-act="install">${ic('download')}Instalar app</button>` : ''}
+  </div>
+  <div class="sec"><h2>Recordatorios</h2></div>
+  <div class="card">
+    <div class="backup">${tile('bell', '#EA6A0C', '#FFF0E5', false)}<div><b>Todos los días, 10:00 y 22:00</b>
+      <span class="note">A la mañana: cuánto tenés. A la noche: si te falta cargar gastos y si hace mucho que no hacés backup.</span></div></div>
+    ${pushUI()}
+  </div>
+  <div class="sec"><h2>Tasas de cambio</h2></div>
   <div class="card">
     <div class="field"><span>1 USD en ARS</span><input data-rate="ARS" inputmode="decimal" value="${S.rates.ARS}" aria-label="Pesos argentinos por dólar"></div>
     <div class="field"><span>1 USD en CLP</span><input data-rate="CLP" inputmode="decimal" value="${S.rates.CLP}" aria-label="Pesos chilenos por dólar"></div>
@@ -476,6 +542,11 @@ app.addEventListener('click', e => {
     openForm('settle', { from: s.from, to: s.to, cur: s.cur, amt: inputNum(s.amt, s.cur) });
   }
   if (d.act === 'hide') { S.hide = !S.hide; save(); }
+  if (d.act === 'install') instalar();
+  if (d.act === 'push') activarPush();
+  if (d.act === 'testpush') probarPush();
+  if (d.act === 'copysub') navigator.clipboard.writeText(S.pushSub)
+    .then(() => { el.textContent = '¡Copiado! Pasáselo a Claude'; }, () => { el.nextElementSibling.nextElementSibling.open = true; });
   if (d.act === 'addp') {
     const n = $('#newp').value.trim();
     if (n && !S.people.includes(n)) { S.people.push(n); save(); }
@@ -499,4 +570,5 @@ $('#fab').addEventListener('click', () => openForm());
 
 navigator.storage?.persist?.(); // pide a Android que no borre los datos
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+saveForSW();
 render();

@@ -49,4 +49,11 @@ assert.strictEqual(L.accBalances(custom)['ef-CLP'], -30000);
 // Gasto personal no aparece en el balance de amigos
 assert.deepStrictEqual(L.groupBalances([movs.find(m => m.cat === 'Compras')]), {});
 
+// Recordatorios
+const st = { rates, movs, lastBackup: '2026-12-26' };
+assert.match(L.reminderText(st, 'night', '2026-12-28')[1], /registraste 1 gasto .*Hace 2 días que no hacés backup/);
+assert.match(L.reminderText(st, 'night', '2027-01-05')[0], /No te olvides/);
+assert.match(L.reminderText(st, 'morning', '2026-12-28')[1], /USD .* en total\. Te deben USD 10,00/);
+assert.strictEqual(L.reminderText(null, 'night', '2026-12-28').length, 2);
+
 console.log('OK');

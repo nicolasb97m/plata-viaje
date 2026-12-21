@@ -1,0 +1,33 @@
+# Manda los recordatorios al celu. Hora UTC: Chile y Argentina en diciembre están en UTC-3.
+# Se programan 2 min antes porque GitHub suele demorar unos minutos en arrancar.
+name: Recordatorios
+on:
+  schedule:
+    - cron: '58 12 * * *'  # 09:58 hora local → llega ~10:00
+    - cron: '58 0 * * *'   # 21:58 hora local → llega ~22:00
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: 'morning o night'
+        default: night
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enviar push
+        env:
+          SUB: ${{ secrets.PUSH_SUB }}
+          VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
+          KIND: ${{ github.event.inputs.kind || (github.event.schedule == '58 12 * * *' && 'morning' || 'night') }}
+        run: |
+          if [ -z "$SUB" ] || [ -z "$VAPID_PRIVATE" ]; then echo "Faltan los secrets PUSH_SUB o VAPID_PRIVATE"; exit 0; fi
+          npx -y web-push@3.6.7 send-notification \
+            --endpoint="$(jq -r .endpoint <<<"$SUB")" \
+            --key="$(jq -r .keys.p256dh <<<"$SUB")" \
+            --auth="$(jq -r .keys.auth <<<"$SUB")" \
+            --payload="{\"kind\":\"$KIND\"}" \
+            --ttl=3600 \
+            --vapid-subject="https://nicolasb97m.github.io/plata-viaje/" \
+            --vapid-pubkey="BFxT9mz3_zt7sUOezUlzHq_NaDZvvSq4F0BEIg5iYHq_PNGq6RXoyWn6T6Y3toau5hJxCP9PdAHbsCuY16sPb-Y" \
+            --vapid-pvtkey="$VAPID_PRIVATE"

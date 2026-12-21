@@ -95,5 +95,28 @@ function mySpend(movs, date) {
 const toUSD = (byCur, rates) =>
   Object.entries(byCur).reduce((s, [cur, v]) => s + convert(v, cur, 'USD', rates), 0);
 
+// Texto de los recordatorios (lo usa el service worker al recibir el push). kind: 'morning' | 'night'
+function reminderText(S, kind, today) {
+  if (!S || !S.movs) return kind === 'morning'
+    ? ['Buen día ☀️', 'Abrí la app para ver cuánto tenés hoy.']
+    : ['No te olvides de cargar tus gastos 🧾', 'Tomate un minuto antes de dormir.'];
+  const cur = S.heroCur || 'USD', d = cur === 'USD' ? 2 : 0;
+  const f = n => cur + ' ' + n.toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const inCur = byCur => convert(toUSD(byCur, S.rates), 'USD', cur, S.rates);
+  const movs = S.movs;
+  const b = accBalances(movs);
+  const total = ACCS.reduce((s, a) => s + convert(b[a.id], a.cur, cur, S.rates), 0);
+  const me = inCur(Object.fromEntries(Object.entries(groupBalances(movs)).map(([c, ps]) => [c, ps[ME] || 0])));
+  const nHoy = movs.filter(m => m.type === 'gasto' && m.date === today).length;
+  const days = S.lastBackup ? Math.round((Date.parse(today) - Date.parse(S.lastBackup)) / 864e5) : null;
+  const backup = !movs.length ? '' : days === null ? ' Todavía no hiciste ningún backup.' : days >= 2 ? ` Hace ${days} días que no hacés backup.` : '';
+  if (kind === 'morning') {
+    const owe = me > 0.5 ? ` Te deben ${f(me)}.` : me < -0.5 ? ` Debés ${f(-me)}.` : '';
+    return ['Buen día ☀️', `Arrancás el día con ${f(total)} en total.${owe}`];
+  }
+  if (!nHoy) return ['No te olvides de cargar tus gastos 🧾', 'Hoy no registraste ningún gasto. Tomate un minuto antes de dormir.' + backup];
+  return ['¿Cargaste todo? 🧾', `Hoy registraste ${nHoy} gasto${nHoy > 1 ? 's' : ''} (tu parte: ${f(inCur(mySpend(movs, today).byCur))}). Fijate si falta alguno.` + backup];
+}
+
 if (typeof module !== 'undefined')
-  module.exports = { CURS, ACCS, ME, accCur, convert, shareOf, accBalances, groupBalances, settlements, mySpend, toUSD };
+  module.exports = { CURS, ACCS, ME, accCur, convert, shareOf, accBalances, groupBalances, settlements, mySpend, toUSD, reminderText };
