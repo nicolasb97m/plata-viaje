@@ -56,4 +56,31 @@ assert.match(L.reminderText(st, 'night', '2027-01-05')[0], /No te olvides/);
 assert.match(L.reminderText(st, 'morning', '2026-12-28')[1], /USD .* en total\. Te deben USD 10,00/);
 assert.strictEqual(L.reminderText(null, 'night', '2026-12-28').length, 2);
 
+// Ticket
+const ticket = `SUPERMERCADO LIDER
+RUT 76.042.014-K
+BOLETA ELECTRONICA N° 123456
+FECHA 28/12/2026 HORA 20:15
+7801234567890 LECHE COLUN 1L      1.290
+PAN MARRAQUETA          $ 990
+CERVEZA ESCUDO 6PK 2 X 4.990   9.980
+DESCUENTO CERVEZA         -1.000
+PAPAS LAYS 250G           2.490
+SUBTOTAL                 13.750
+IVA 19%                   2.195
+TOTAL                 $ 13.750
+EFECTIVO                 20.000
+VUELTO                    6.250`;
+const r = L.parseReceipt(ticket);
+assert.deepStrictEqual(r.items, [
+  { n: 'LECHE COLUN 1L', p: 1290 }, { n: 'PAN MARRAQUETA', p: 990 }, { n: 'CERVEZA ESCUDO 6PK', p: 9980 },
+  { n: 'DESCUENTO CERVEZA', p: -1000 }, { n: 'PAPAS LAYS 250G', p: 2490 },
+]);
+assert.strictEqual(r.total, 13750);
+assert.strictEqual(L.parseReceipt('nada legible').total, 0);
+
+// Reparto por productos, ajustado al total (propina 10%)
+const sh = L.itemShares([{ n: 'Pizza', p: 10000, who: ['Yo', 'Ana'] }, { n: 'Vino', p: 10000, who: ['Ana'] }], 22000);
+assert.deepStrictEqual(sh, { Yo: 5500, Ana: 16500 });
+
 console.log('OK');

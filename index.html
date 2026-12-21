@@ -194,6 +194,21 @@
   .cats input:checked + span { border-color:var(--pri); background:var(--pri-soft); color:var(--ink); }
   .cats input:focus-visible + span { outline:2px solid var(--pri); outline-offset:2px; }
   [hidden] { display:none !important; }
+  .scan { display:flex; align-items:center; gap:12px; margin-top:14px; padding:12px; border:1.5px dashed #C4CDF8; background:#F7F8FF; border-radius:16px; cursor:pointer; }
+  .scan b { display:block; font-size:14.5px; }
+  .scan small { color:var(--mut); font-size:12.5px; }
+  .scan:focus-within { outline:2px solid var(--pri); outline-offset:2px; }
+  .link { background:none; border:0; color:var(--pri); font-weight:700; font-size:13.5px; padding:10px 0 0; }
+  .item-row { padding:8px 0; }
+  .item-row + .item-row { border-top:1px solid var(--line); }
+  .item-main { display:flex; gap:8px; align-items:center; }
+  .item-main .in-n { flex:1; min-width:0; padding:10px; font-size:14px; }
+  .item-main .in-p { width:96px; flex:none; text-align:right; padding:10px; font-weight:700; font-size:14px; }
+  .item-main .x { background:none; border:0; color:var(--faint); padding:4px; display:grid; }
+  .item-who { display:none; margin-top:6px; gap:4px; }
+  .by-items .item-who { display:flex; }
+  .item-who span { padding:3px; }
+  .item-who input:not(:checked) + span .av { opacity:.35; }
   .tx.tap { cursor:pointer; border-radius:12px; }
   .tx.tap:active { background:var(--soft); }
   .sheet-t { text-align:center; font-weight:800; font-size:16px; margin-bottom:4px; }

@@ -32,6 +32,7 @@ const IC = {
   upload: '<path d="M12 3v12M7 10l5 5 5-5M20 14v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  camera: '<path d="M3 8.5A2 2 0 0 1 5 6.5h2l1.5-2.5h7L17 6.5h2a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   chat: '<path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12z"/><path d="M8.5 10.5h7M8.5 14h4"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
@@ -168,7 +169,8 @@ function describe(m) {
       const [i, c, bg] = CAT[m.cat] || CAT.Otros;
       let s = m.payer === ME ? accName(m.acc) : `Pagó ${m.payer}`;
       const shared = m.payer !== ME || m.parts.length > 1 || m.parts[0] !== ME;
-      if (shared) s += m.shares ? ' · a medida' : ` · entre ${m.parts.length}`;
+      if (shared) s += m.mode === 'items' ? ' · por productos' : m.shares ? ' · a medida' : ` · entre ${m.parts.length}`;
+      if (m.items?.length) s += ` · ${m.items.length} producto${m.items.length > 1 ? 's' : ''}`;
       const sub = m.payer === ME && ac !== m.cur ? '= ' + fmt(m.accAmt, ac)
         : !shared ? '' : m.parts.includes(ME) ? 'Tu parte ' + fmt(shareOf(m, ME), m.cur) : 'No participaste';
       return { ico: tile(i, c, bg), t: m.desc || m.cat, s, a: '-' + fmt(m.amt, m.cur), sub, c: '' };
@@ -386,14 +388,71 @@ function openForm(type = 'gasto', pre = {}) {
   if (!pre.amt) $('#frm [name=amt]')?.focus();
 }
 
+// ---------- ticket (OCR en el celu con Tesseract, se baja la primera vez) ----------
+
+let tess;
+const loadTess = () => tess ??= new Promise((ok, ko) => {
+  const s = document.createElement('script');
+  s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+  s.crossOrigin = 'anonymous';
+  s.onload = () => ok(window.Tesseract);
+  s.onerror = () => { tess = null; ko(new Error('No se pudo bajar el lector de tickets. La primera vez necesitás internet.')); };
+  document.head.append(s);
+});
+
+// Achica la foto y la pasa a gris con más contraste: lee mejor y mucho más rápido
+async function prepImage(file) {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, 1800 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const ctx = c.getContext('2d');
+  ctx.filter = 'grayscale(1) contrast(1.5)';
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
+async function scanTicket(file) {
+  const h = $('#hint'), say = (t, err) => { h.textContent = t; h.classList.toggle('err', !!err); };
+  try {
+    say('Preparando el lector… (la primera vez tarda un poco)');
+    const T = await loadTess();
+    const img = await prepImage(file);
+    const { data } = await T.recognize(img, 'spa', {
+      logger: l => l.status === 'recognizing text' && say(`Leyendo ticket… ${Math.round(l.progress * 100)}%`),
+    });
+    const r = parseReceipt(data.text);
+    need(r.items.length || r.total, 'No pude leer el ticket. Probá con más luz, el ticket estirado y la foto de frente.');
+    const frm = $('#frm');
+    if (r.total) frm.amt.value = inputNum(r.total, 'CLP');
+    frm.querySelector('[name=cur][value=CLP]').checked = true;
+    $('#items').innerHTML = r.items.map(itemRow).join('');
+    if (!frm.desc.value) frm.desc.value = 'Ticket';
+    hint();
+    say(`✓ Leí ${r.items.length} producto${r.items.length === 1 ? '' : 's'}. Revisá nombres y precios antes de guardar.`);
+  } catch (e) { say(e.message, true); }
+}
+
+const itemRow = (it = {}) => `<div class="item-row">
+  <div class="item-main"><input class="in-n" value="${esc(it.n)}" placeholder="Producto" aria-label="Producto" autocomplete="off">
+    <input class="in-p tab-num" inputmode="decimal" value="${it.p != null ? esc(inputNum(it.p, 'CLP')) : ''}" placeholder="0" aria-label="Precio" autocomplete="off">
+    <button type="button" class="x" data-rmitem aria-label="Quitar producto">${ic('x')}</button></div>
+  <div class="item-who chips">${S.people.map(p => `<label title="${esc(p === ME ? 'Vos' : p)}"><input type="checkbox" class="in-w" value="${esc(p)}"${(it.who || S.people).includes(p) ? ' checked' : ''}><span>${avatar(p, true)}</span></label>`).join('')}</div>
+</div>`;
+
+const readItems = () => [...document.querySelectorAll('#frm .item-row')].map(r => ({
+  n: r.querySelector('.in-n').value.trim(), p: parseNum(r.querySelector('.in-p').value),
+  who: [...r.querySelectorAll('.in-w:checked')].map(c => c.value),
+})).filter(i => i.n || Number.isFinite(i.p));
+
 // Abre el formulario con los datos de un movimiento existente
 function editMov(id) {
   const m = S.movs.find(x => x.id === id);
   if (!m) return;
   const p = { editId: id, date: m.date, desc: m.desc, acc: m.acc };
   if (m.type === 'gasto') Object.assign(p, {
-    amt: inputNum(m.amt, m.cur), cur: m.cur, cat: m.cat, payer: m.payer, parts: m.parts,
-    shared: m.payer !== ME || m.parts.length > 1 || m.parts[0] !== ME, mode: m.shares ? 'amt' : 'eq',
+    amt: inputNum(m.amt, m.cur), cur: m.cur, cat: m.cat, payer: m.payer, parts: m.parts, items: m.items,
+    shared: m.payer !== ME || m.parts.length > 1 || m.parts[0] !== ME, mode: m.mode === 'items' ? 'items' : m.shares ? 'amt' : 'eq',
     shares: m.shares && Object.fromEntries(Object.entries(m.shares).map(([k, v]) => [k, inputNum(v, m.cur)])),
   });
   else if (m.type === 'in') p.amt = inputNum(m.amt, accCur(m.acc));
@@ -411,10 +470,14 @@ function renderForm() {
   const shared = !!f.shared, mode = f.mode || 'eq', parts = f.parts || S.people;
   let body;
   if (f.type === 'gasto') body = `
+    <label class="scan">${tile('camera', '#2F4BFF', '#EAEEFF', false)}<span><b>Escanear ticket</b><small>Sacale una foto y cargo productos y total</small></span>
+      <input type="file" accept="image/*" capture="environment" data-scan hidden></label>
     ${bigAmt('¿Cuánto gastaste?', 'amt', f.amt)}${curChips(cur)}
     ${lab('Categoría')}<div class="cats">${Object.entries(CAT).map(([c, [i, col, bg]]) =>
       `<label><input type="radio" name="cat" value="${c}"${on(c === (f.cat || 'Comida'))}><span>${tile(i, col, bg)}${c}</span></label>`).join('')}</div>
     ${lab('Descripción')}<input name="desc" placeholder="Ej: cena en Valparaíso" autocomplete="off" value="${esc(f.desc)}">
+    <div data-items-box>${lab('Detalle de productos')}<div id="items">${(f.items || []).map(itemRow).join('')}</div></div>
+    <button type="button" class="link" data-additem>+ Agregar producto</button>
     <div data-me>${lab('Pagaste con')}${accSel('acc', f.acc || 'ef-' + cur)}</div>
     <label class="switch"><span><b>Compartido con amigos</b><small>${S.people.length > 1 ? 'Se suma al balance del grupo' : 'Primero agregá amigos en la pestaña Amigos'}</small></span>
       <input type="checkbox" name="shared" role="switch"${on(shared)}${S.people.length > 1 || shared ? '' : ' disabled'}><i></i></label>
@@ -422,8 +485,10 @@ function renderForm() {
       ${lab('¿Quién pagó?')}${pplSel('payer', f.payer || ME)}
       ${lab('¿Cómo se divide?')}<div class="curs"><div class="chips">
         <label><input type="radio" name="mode" value="eq"${on(mode === 'eq')}><span>Partes iguales</span></label>
-        <label><input type="radio" name="mode" value="amt"${on(mode === 'amt')}><span>Montos a medida</span></label>
+        <label><input type="radio" name="mode" value="amt"${on(mode === 'amt')}><span>A medida</span></label>
+        <label data-items-mode><input type="radio" name="mode" value="items"${on(mode === 'items')}><span>Por productos</span></label>
       </div></div>
+      <div class="note" data-items-note>Marcá abajo de cada producto quién lo consumió.</div>
       <div data-mode="eq">${lab('Entre')}<div class="chips">${S.people.map(p =>
         `<label><input type="checkbox" name="parts" value="${esc(p)}"${on(parts.includes(p))}><span>${avatar(p, true)}${esc(p === ME ? 'Vos' : p)}</span></label>`).join('')}</div></div>
       <div data-mode="amt" hidden>${lab('Cuánto le toca a cada uno')}${S.people.map((p, i) =>
@@ -468,7 +533,17 @@ function hint() {
     me = !shared || v('payer') === ME;
     frm.querySelectorAll('[data-shared]').forEach(e => e.hidden = !shared);
     frm.querySelectorAll('[data-mode]').forEach(e => e.hidden = e.dataset.mode !== mode);
-    if (shared && amt > 0 && mode === 'eq') {
+    const rows = frm.querySelectorAll('.item-row').length, items = readItems();
+    const byItems = shared && mode === 'items';
+    frm.querySelector('[data-items-box]').hidden = !rows;
+    frm.querySelector('[data-items-mode]').hidden = !rows;
+    frm.querySelector('[data-items-note]').hidden = !byItems;
+    frm.classList.toggle('by-items', byItems);
+    const sum = items.reduce((s, i) => s + (i.p || 0), 0);
+    if (items.length && amt > 0 && Math.abs(sum - amt) > 0.5) h += `Los productos suman ${fmt(sum, cur)} y el total es ${fmt(amt, cur)}${byItems ? ' (se reparte proporcional)' : ''}. `;
+    if (byItems && amt > 0 && items.length) {
+      h += Object.entries(itemShares(items.filter(i => i.who.length && i.p), amt)).map(([p, x]) => `${p === ME ? 'Vos' : p} ${fmt(x, cur)}`).join(' · ') + '. ';
+    } else if (shared && amt > 0 && mode === 'eq') {
       const n = fd.getAll('parts').length;
       if (n) h += `${fmt(amt / n, cur)} cada uno. `;
     } else if (shared && amt > 0) {
@@ -505,7 +580,16 @@ function submit(e) {
       need(amt > 0, 'Poné un monto válido');
       const shared = !!v('shared');
       m = { type: 'gasto', amt, cur: v('cur'), desc: v('desc').trim(), cat: v('cat'), payer: shared ? v('payer') : ME, parts: [ME], date };
-      if (shared && v('mode') === 'eq') {
+      const items = readItems();
+      need(items.every(i => i.n && Number.isFinite(i.p)), 'Cada producto necesita nombre y precio');
+      if (items.length) m.items = items;
+      if (shared && v('mode') === 'items') {
+        need(items.length, 'Agregá los productos para repartir por productos');
+        need(items.every(i => i.who.length), 'Cada producto tiene que tener al menos una persona');
+        const shares = Object.fromEntries(Object.entries(itemShares(items, amt)).filter(([, x]) => x > 0.005));
+        need(Object.keys(shares).length, 'Los productos no suman nada');
+        Object.assign(m, { shares, parts: Object.keys(shares), mode: 'items' });
+      } else if (shared && v('mode') === 'eq') {
         m.parts = fd.getAll('parts');
         need(m.parts.length, 'Elegí al menos una persona');
       } else if (shared) {
@@ -581,9 +665,12 @@ dlg.addEventListener('click', e => {
   if (t) { F = { type: t.dataset.type }; renderForm(); }
   if (e.target.closest('[data-cancel]')) dlg.close();
   if (e.target.closest('[data-delmov]')) { dlg.close(); delMov(F.editId); }
+  if (e.target.closest('[data-additem]')) { $('#items').insertAdjacentHTML('beforeend', itemRow()); hint(); $('#items .item-row:last-child .in-n').focus(); }
+  if (e.target.closest('[data-rmitem]')) { e.target.closest('.item-row').remove(); hint(); }
 });
 dlg.addEventListener('input', hint);
 dlg.addEventListener('change', e => {
+  if (e.target.dataset.scan !== undefined) { if (e.target.files[0]) scanTicket(e.target.files[0]); e.target.value = ''; return; }
   // Al cambiar la moneda, sugerir la cuenta de efectivo de esa moneda
   if (e.target.name === 'cur') { const acc = $('#frm [name=acc]'); if (acc) acc.value = 'ef-' + e.target.value; }
   hint();
