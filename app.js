@@ -32,6 +32,8 @@ const IC = {
   upload: '<path d="M12 3v12M7 10l5 5 5-5M20 14v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  chat: '<path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12z"/><path d="M8.5 10.5h7M8.5 14h4"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
   download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   userPlus: '<circle cx="9" cy="8" r="4"/><path d="M2 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v1M19 8v6M16 11h6"/>',
@@ -174,18 +176,41 @@ function describe(m) {
   }
 }
 
-function txList(movs, del) {
+function txList(movs) {
   let out = '', last = '';
   for (const m of movs) {
     if (m.date !== last) { out += `${last ? '</div>' : ''}<div class="day">${dayLabel(m.date)}</div><div class="card flush">`; last = m.date; }
     const d = describe(m);
-    out += `<div class="tx">${d.ico}
+    out += `<div class="tx tap" data-edit="${m.id}" role="button" tabindex="0" aria-label="Editar ${esc(d.t)}">${d.ico}
       <span class="mid"><b>${esc(d.t)}</b><small>${esc(d.s)}</small></span>
       <span class="amt tab-num ${d.c}">${esc(d.a)}${d.sub ? `<small>${esc(d.sub)}</small>` : ''}</span>
-      ${del ? `<button class="del" data-del="${m.id}" aria-label="Borrar">${ic('trash')}</button>` : ''}
     </div>`;
   }
   return out + (last ? '</div>' : '');
+}
+
+// Búsqueda y filtros de Actividad
+let q = '', filt = 'all';
+const FILTERS = [['all', 'Todo'], ['gasto', 'Gastos'], ['shared', 'Compartidos'], ['fx', 'Cambios'], ['in', 'Ingresos'], ['settle', 'Pagos']];
+const norm = s => String(s ?? '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/\./g, '');
+const isShared = m => m.type === 'gasto' && (m.payer !== ME || m.parts.length > 1 || m.parts[0] !== ME);
+
+function filtered() {
+  const words = norm(q).split(/\s+/).filter(Boolean);
+  return sortMovs(S.movs).filter(m => {
+    if (filt === 'shared' ? !isShared(m) : filt !== 'all' && m.type !== filt) return false;
+    if (!words.length) return true;
+    const d = describe(m);
+    const hay = norm([d.t, d.s, d.a, d.sub, m.cat, m.payer, ...(m.parts || []), m.from, m.to].join(' '));
+    return words.every(w => hay.includes(w));
+  });
+}
+
+function movList() {
+  const list = filtered(), hc = S.heroCur || 'USD';
+  if (!list.length) return '<div class="empty"><b>Sin resultados</b>Probá con otra palabra o filtro.</div>';
+  const mine = mySpend(list).byCur;
+  return `<div class="count">${list.length} movimiento${list.length > 1 ? 's' : ''}${Object.keys(mine).length ? ` · tu gasto ${money(inCur(mine, hc), hc)}` : ''}</div>${txList(list)}`;
 }
 
 const empty = (icon, title, text) => `<div class="card empty">${tile(icon, '#2F4BFF', '#EAEEFF', false)}<b>${title}</b>${text}</div>`;
@@ -261,8 +286,24 @@ function vInicio() {
 }
 
 function vMovs() {
-  return S.movs.length ? txList(sortMovs(S.movs), true)
-    : empty('list', 'Todavía no hay movimientos', 'Tocá + para cargar el primero.');
+  if (!S.movs.length) return empty('list', 'Todavía no hay movimientos', 'Tocá + para cargar el primero.');
+  return `
+  <label class="search">${ic('search')}<input id="q" type="search" placeholder="Buscar: cena, Ana, 15000…" value="${esc(q)}" autocomplete="off" aria-label="Buscar movimientos"></label>
+  <div class="filters" role="group" aria-label="Filtrar">${FILTERS.map(([k, l]) => `<button data-filt="${k}" class="${k === filt ? 'on' : ''}" aria-pressed="${k === filt}">${l}</button>`).join('')}</div>
+  <div id="movlist">${movList()}</div>
+  <div class="note" style="text-align:center;margin-top:14px">Tocá un movimiento para editarlo o borrarlo.</div>`;
+}
+
+// Mensaje para el grupo de WhatsApp
+const nm = p => p === ME ? (S.myName || 'Yo') : p;
+function shareText() {
+  const sets = settlements(groupBalances(S.movs)), tot = {};
+  S.movs.filter(isShared).forEach(m => { tot[m.cur] = (tot[m.cur] || 0) + m.amt; });
+  const lines = ['💸 *Cuentas del viaje*', ''];
+  lines.push(sets.length ? '*Para quedar a mano:*' : '✅ Estamos todos a mano.');
+  sets.forEach(s => lines.push(`• ${nm(s.from)} le paga a ${nm(s.to)} *${fmt(s.amt, s.cur)}*`));
+  if (Object.keys(tot).length) lines.push('', `Gastos compartidos: ${Object.entries(tot).map(([c, v]) => fmt(v, c)).join(' · ')}`);
+  return lines.join('\n');
 }
 
 function vAmigos() {
@@ -274,6 +315,7 @@ function vAmigos() {
       ${S.people.map(p => `<div class="person">${avatar(p)}${esc(p === ME ? 'Vos' : p)}${p === ME ? '' : `<button class="rm" data-rmp="${esc(p)}" aria-label="Quitar a ${esc(p)}">${ic('x')}</button>`}</div>`).join('')}
     </div>
     <div class="addp"><input id="newp" placeholder="Nombre" aria-label="Nombre de la persona" autocomplete="off"><button class="pill soft" data-act="addp">Agregar</button></div>
+    <div class="field" style="margin-top:6px"><span>Tu nombre<small class="note" style="display:block;margin:0">Para los mensajes de WhatsApp</small></span><input data-myname value="${esc(S.myName)}" placeholder="Yo" aria-label="Tu nombre" autocomplete="off"></div>
   </div>
 
   <div class="sec"><h2>Para quedar a mano</h2></div>
@@ -281,6 +323,7 @@ function vAmigos() {
       <span class="mid">${s.from === ME ? `Le pagás a ${esc(s.to)}` : s.to === ME ? `${esc(s.from)} te paga` : `${esc(s.from)} → ${esc(s.to)}`}<b class="tab-num">${fmt(s.amt, s.cur)}</b></span>
       <button class="pill" data-settle="${i}">Saldar</button></div>`).join('')}</div>`
     : empty('check', 'Están todos a mano', 'Al cargar un gasto, activá “Compartido con amigos”.')}
+  ${Object.keys(groupBalances(S.movs)).length ? `<button class="btn wa" data-act="wa">${ic('chat')}Mandar cuentas por WhatsApp</button>` : ''}
 
   ${Object.entries(g).map(([cur, ps]) => `<div class="sec"><h2>Balance en ${cur}</h2></div><div class="card flush">
     ${Object.entries(ps).map(([p, v]) => `<div class="tx">${avatar(p)}<span class="mid"><b>${esc(p === ME ? 'Vos' : p)}</b><small>${v > 0.005 ? 'Le deben' : v < -0.005 ? 'Debe' : 'A mano'}</small></span><span class="amt tab-num ${cls(v)}">${fmt(v, cur)}</span></div>`).join('')}
@@ -343,51 +386,74 @@ function openForm(type = 'gasto', pre = {}) {
   if (!pre.amt) $('#frm [name=amt]')?.focus();
 }
 
+// Abre el formulario con los datos de un movimiento existente
+function editMov(id) {
+  const m = S.movs.find(x => x.id === id);
+  if (!m) return;
+  const p = { editId: id, date: m.date, desc: m.desc, acc: m.acc };
+  if (m.type === 'gasto') Object.assign(p, {
+    amt: inputNum(m.amt, m.cur), cur: m.cur, cat: m.cat, payer: m.payer, parts: m.parts,
+    shared: m.payer !== ME || m.parts.length > 1 || m.parts[0] !== ME, mode: m.shares ? 'amt' : 'eq',
+    shares: m.shares && Object.fromEntries(Object.entries(m.shares).map(([k, v]) => [k, inputNum(v, m.cur)])),
+  });
+  else if (m.type === 'in') p.amt = inputNum(m.amt, accCur(m.acc));
+  else if (m.type === 'fx') Object.assign(p, { amt: inputNum(m.amt, accCur(m.acc)), toAcc: m.toAcc, toAmt: inputNum(m.toAmt, accCur(m.toAcc)) });
+  else if (m.type === 'settle') Object.assign(p, { from: m.from, to: m.to, amt: inputNum(m.amt, m.cur), cur: m.cur });
+  else p.amt = inputNum(othersBalance(m.acc, id) + m.amt, accCur(m.acc)); // ajuste: se edita el saldo real
+  openForm(m.type, p);
+}
+
+// Saldo de una cuenta sin contar el movimiento que se está editando
+const othersBalance = (acc, skipId) => accBalances(S.movs.filter(m => m.id !== skipId))[acc];
+
 function renderForm() {
-  const f = F, cur = f.cur || 'CLP';
+  const f = F, cur = f.cur || 'CLP', on = c => c ? ' checked' : '';
+  const shared = !!f.shared, mode = f.mode || 'eq', parts = f.parts || S.people;
   let body;
   if (f.type === 'gasto') body = `
-    ${bigAmt('¿Cuánto gastaste?', 'amt')}${curChips(cur)}
+    ${bigAmt('¿Cuánto gastaste?', 'amt', f.amt)}${curChips(cur)}
     ${lab('Categoría')}<div class="cats">${Object.entries(CAT).map(([c, [i, col, bg]]) =>
-      `<label><input type="radio" name="cat" value="${c}"${c === 'Comida' ? ' checked' : ''}><span>${tile(i, col, bg)}${c}</span></label>`).join('')}</div>
-    ${lab('Descripción')}<input name="desc" placeholder="Ej: cena en Valparaíso" autocomplete="off">
-    <div data-me>${lab('Pagaste con')}${accSel('acc', 'ef-' + cur)}</div>
+      `<label><input type="radio" name="cat" value="${c}"${on(c === (f.cat || 'Comida'))}><span>${tile(i, col, bg)}${c}</span></label>`).join('')}</div>
+    ${lab('Descripción')}<input name="desc" placeholder="Ej: cena en Valparaíso" autocomplete="off" value="${esc(f.desc)}">
+    <div data-me>${lab('Pagaste con')}${accSel('acc', f.acc || 'ef-' + cur)}</div>
     <label class="switch"><span><b>Compartido con amigos</b><small>${S.people.length > 1 ? 'Se suma al balance del grupo' : 'Primero agregá amigos en la pestaña Amigos'}</small></span>
-      <input type="checkbox" name="shared" role="switch"${S.people.length > 1 ? '' : ' disabled'}><i></i></label>
+      <input type="checkbox" name="shared" role="switch"${on(shared)}${S.people.length > 1 || shared ? '' : ' disabled'}><i></i></label>
     <div class="shared-box" data-shared hidden>
-      ${lab('¿Quién pagó?')}${pplSel('payer', ME)}
+      ${lab('¿Quién pagó?')}${pplSel('payer', f.payer || ME)}
       ${lab('¿Cómo se divide?')}<div class="curs"><div class="chips">
-        <label><input type="radio" name="mode" value="eq" checked><span>Partes iguales</span></label>
-        <label><input type="radio" name="mode" value="amt"><span>Montos a medida</span></label>
+        <label><input type="radio" name="mode" value="eq"${on(mode === 'eq')}><span>Partes iguales</span></label>
+        <label><input type="radio" name="mode" value="amt"${on(mode === 'amt')}><span>Montos a medida</span></label>
       </div></div>
       <div data-mode="eq">${lab('Entre')}<div class="chips">${S.people.map(p =>
-        `<label><input type="checkbox" name="parts" value="${esc(p)}" checked><span>${avatar(p, true)}${esc(p === ME ? 'Vos' : p)}</span></label>`).join('')}</div></div>
+        `<label><input type="checkbox" name="parts" value="${esc(p)}"${on(parts.includes(p))}><span>${avatar(p, true)}${esc(p === ME ? 'Vos' : p)}</span></label>`).join('')}</div></div>
       <div data-mode="amt" hidden>${lab('Cuánto le toca a cada uno')}${S.people.map((p, i) =>
-        `<div class="share-row">${avatar(p, true)}<span class="n">${esc(p === ME ? 'Vos' : p)}</span><input name="sh${i}" class="tab-num" inputmode="decimal" placeholder="0" autocomplete="off" aria-label="Parte de ${esc(p === ME ? 'vos' : p)}"></div>`).join('')}</div>
+        `<div class="share-row">${avatar(p, true)}<span class="n">${esc(p === ME ? 'Vos' : p)}</span><input name="sh${i}" class="tab-num" inputmode="decimal" placeholder="0" autocomplete="off" value="${esc(f.shares?.[p])}" aria-label="Parte de ${esc(p === ME ? 'vos' : p)}"></div>`).join('')}</div>
     </div>`;
   else if (f.type === 'in') body = `
-    ${bigAmt('¿Cuánto cargás?', 'amt')}
-    ${lab('Cuenta')}${accSel('acc', 'ef-USD')}
-    ${lab('Descripción')}<input name="desc" placeholder="Ej: lo que llevo" autocomplete="off">`;
+    ${bigAmt('¿Cuánto cargás?', 'amt', f.amt)}
+    ${lab('Cuenta')}${accSel('acc', f.acc || 'ef-USD')}
+    ${lab('Descripción')}<input name="desc" placeholder="Ej: lo que llevo" autocomplete="off" value="${esc(f.desc)}">`;
   else if (f.type === 'fx') body = `
-    ${bigAmt('¿Cuánto entregás?', 'amt')}
-    <div class="two"><div>${lab('Desde')}${accSel('acc', 'ef-USD')}</div><div>${lab('Hacia')}${accSel('toAcc', 'ef-CLP')}</div></div>
-    ${lab('¿Cuánto recibís?')}<input name="toAmt" class="tab-num" inputmode="decimal" placeholder="0" autocomplete="off">`;
+    ${bigAmt('¿Cuánto entregás?', 'amt', f.amt)}
+    <div class="two"><div>${lab('Desde')}${accSel('acc', f.acc || 'ef-USD')}</div><div>${lab('Hacia')}${accSel('toAcc', f.toAcc || 'ef-CLP')}</div></div>
+    ${lab('¿Cuánto recibís?')}<input name="toAmt" class="tab-num" inputmode="decimal" placeholder="0" autocomplete="off" value="${esc(f.toAmt)}">`;
   else if (f.type === 'settle') body = `
     <div class="two" style="margin-top:6px"><div>${lab('Paga')}${pplSel('from', f.from || ME)}</div><div>${lab('Recibe')}${pplSel('to', f.to || S.people[1] || ME)}</div></div>
     ${bigAmt('Monto', 'amt', f.amt)}${curChips(cur)}
-    <div data-me>${lab('Tu cuenta')}${accSel('acc', 'ef-' + cur)}</div>`;
+    <div data-me>${lab('Tu cuenta')}${accSel('acc', f.acc || 'ef-' + cur)}</div>`;
   else body = `
-    ${lab('Cuenta')}${accSel('acc', 'ef-USD')}
-    ${bigAmt('Saldo real que tenés', 'amt')}`;
+    ${lab('Cuenta')}${accSel('acc', f.acc || 'ef-USD')}
+    ${bigAmt('Saldo real que tenés', 'amt', f.amt)}`;
 
   dlg.innerHTML = `<form id="frm" novalidate>
     <div class="grab"></div>
-    <div class="seg" role="tablist">${TYPES.map(([t, l]) => `<button type="button" role="tab" aria-selected="${t === f.type}" data-type="${t}" class="${t === f.type ? 'on' : ''}">${l}</button>`).join('')}</div>
+    ${f.editId ? `<div class="sheet-t">Editar ${esc(TYPES.find(t => t[0] === f.type)[1].toLowerCase())}</div>`
+      : `<div class="seg" role="tablist">${TYPES.map(([t, l]) => `<button type="button" role="tab" aria-selected="${t === f.type}" data-type="${t}" class="${t === f.type ? 'on' : ''}">${l}</button>`).join('')}</div>`}
     ${body}
-    ${f.type === 'adj' ? '' : `${lab('Fecha')}<input name="date" type="date" value="${today()}">`}
+    ${f.type === 'adj' ? '' : `${lab('Fecha')}<input name="date" type="date" value="${f.date || today()}">`}
     <div class="hint" id="hint" role="status"></div>
-    <button class="btn" type="submit">Guardar</button>
+    <button class="btn" type="submit">${f.editId ? 'Guardar cambios' : 'Guardar'}</button>
+    ${f.editId ? `<button class="btn danger" type="button" data-delmov>${ic('trash')}Borrar movimiento</button>` : ''}
     <button class="btn ghost" type="button" data-cancel>Cancelar</button>
   </form>`;
   hint();
@@ -419,7 +485,7 @@ function hint() {
     const to = parseNum(v('toAmt')), a = accCur(v('acc')), b = accCur(v('toAcc'));
     if (amt > 0 && to > 0) h = 'Tasa: ' + (a === 'USD' ? `1 USD = ${(to / amt).toFixed(2)} ${b}` : b === 'USD' ? `1 USD = ${(amt / to).toFixed(2)} ${a}` : `1 ${a} = ${(to / amt).toFixed(4)} ${b}`);
   } else if (F.type === 'adj') {
-    const bal = accBalances(S.movs)[v('acc')], c = accCur(v('acc'));
+    const bal = othersBalance(v('acc'), F.editId), c = accCur(v('acc'));
     h = `La app dice ${fmt(bal, c)}.` + (Number.isFinite(amt) ? ` Ajuste: ${fmt(amt - bal, c)}` : '');
   }
   frm.querySelectorAll('[data-me]').forEach(e => e.hidden = !me);
@@ -473,15 +539,40 @@ function submit(e) {
       if (m.from === ME || m.to === ME) { m.acc = v('acc'); m.accAmt = convert(amt, m.cur, accCur(m.acc), S.rates); }
     } else {
       need(Number.isFinite(amt), 'Poné el saldo real');
-      const delta = amt - accBalances(S.movs)[v('acc')];
+      const delta = amt - othersBalance(v('acc'), F.editId);
       need(Math.abs(delta) > 0.001, 'Ya coincide, no hace falta ajustar');
       m = { type: 'adj', acc: v('acc'), amt: delta, date };
     }
   } catch (err) { $('#hint').textContent = err.message; $('#hint').classList.add('err'); return; }
-  m.id = Date.now();
-  S.movs.push(m);
+  if (F.editId) {
+    m.id = F.editId;
+    S.movs = S.movs.map(x => x.id === m.id ? m : x);
+  } else {
+    m.id = Date.now();
+    S.movs.push(m);
+  }
   dlg.close();
   save();
+  toast(F.editId ? 'Cambios guardados' : 'Movimiento guardado');
+}
+
+// Borra con opción de deshacer
+function delMov(id) {
+  const i = S.movs.findIndex(m => m.id === id);
+  if (i < 0) return;
+  const [m] = S.movs.splice(i, 1);
+  save();
+  toast('Movimiento borrado', 'Deshacer', () => { S.movs.push(m); save(); toast('Movimiento recuperado'); });
+}
+
+let toastTimer;
+function toast(msg, action, fn) {
+  const t = $('#toast');
+  t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button>${esc(action)}</button>` : ''}`;
+  t.hidden = false;
+  if (action) t.querySelector('button').onclick = () => { t.hidden = true; fn(); };
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, action ? 7000 : 2500);
 }
 
 dlg.addEventListener('click', e => {
@@ -489,6 +580,7 @@ dlg.addEventListener('click', e => {
   const t = e.target.closest('[data-type]');
   if (t) { F = { type: t.dataset.type }; renderForm(); }
   if (e.target.closest('[data-cancel]')) dlg.close();
+  if (e.target.closest('[data-delmov]')) { dlg.close(); delMov(F.editId); }
 });
 dlg.addEventListener('input', hint);
 dlg.addEventListener('change', e => {
@@ -525,13 +617,19 @@ async function importar(file) {
 }
 
 app.addEventListener('click', e => {
-  const el = e.target.closest('[data-del],[data-rmp],[data-settle],[data-act],[data-hero],[data-new],[data-go]');
+  const el = e.target.closest('[data-edit],[data-filt],[data-rmp],[data-settle],[data-act],[data-hero],[data-new],[data-go]');
   if (!el) return;
   const d = el.dataset;
   if (d.hero) { S.heroCur = d.hero; save(); }
   if (d.new) openForm(d.new);
   if (d.go) { tab = d.go; render(); scrollTo(0, 0); }
-  if (d.del && confirm('¿Borrar este movimiento?')) { S.movs = S.movs.filter(m => m.id !== +d.del); save(); }
+  if (d.edit) editMov(+d.edit);
+  if (d.filt) {
+    filt = d.filt;
+    app.querySelectorAll('[data-filt]').forEach(b => { b.classList.toggle('on', b === el); b.setAttribute('aria-pressed', b === el); });
+    $('#movlist').innerHTML = movList();
+  }
+  if (d.act === 'wa') open('https://wa.me/?text=' + encodeURIComponent(shareText()), '_blank');
   if (d.rmp) {
     const used = S.movs.some(m => m.payer === d.rmp || m.from === d.rmp || m.to === d.rmp || m.parts?.includes(d.rmp));
     if (used) alert(`${d.rmp} tiene movimientos, no se puede quitar.`);
@@ -561,8 +659,14 @@ app.addEventListener('change', e => {
   if (e.target.id === 'imp' && e.target.files[0]) importar(e.target.files[0]);
   const c = e.target.dataset.rate;
   if (c) { const n = parseNum(e.target.value); if (n > 0) { S.rates[c] = n; save(); } }
+  if ('myname' in e.target.dataset) { S.myName = e.target.value.trim(); save(); }
 });
-app.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'newp') $('[data-act=addp]').click(); });
+// Solo se redibuja la lista, así el teclado no se cierra mientras buscás
+app.addEventListener('input', e => { if (e.target.id === 'q') { q = e.target.value; $('#movlist').innerHTML = movList(); } });
+app.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && e.target.id === 'newp') $('[data-act=addp]').click();
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.edit) { e.preventDefault(); e.target.click(); }
+});
 
 document.querySelectorAll('nav [data-ic]').forEach(b => b.insertAdjacentHTML('afterbegin', ic(b.dataset.ic)));
 $('#nav').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; render(); scrollTo(0, 0); } });
