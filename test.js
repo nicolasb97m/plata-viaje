@@ -1,0 +1,52 @@
+// node test.js
+const assert = require('assert');
+const L = require('./logic.js');
+const rates = { USD: 1, ARS: 1200, CLP: 1000 };
+
+const movs = [
+  { type: 'in', acc: 'ef-USD', amt: 500 },
+  { type: 'fx', acc: 'ef-USD', amt: 100, toAcc: 'ef-CLP', toAmt: 95000 },
+  // Pagué yo 40.000 CLP de una cena entre 4
+  { type: 'gasto', amt: 40000, cur: 'CLP', payer: 'Yo', acc: 'ef-CLP', accAmt: 40000, parts: ['Yo', 'Ana', 'Beto', 'Caro'], cat: 'Comida', date: '2026-12-28' },
+  // Ana pagó 20.000 CLP de un taxi entre Yo y Ana
+  { type: 'gasto', amt: 20000, cur: 'CLP', payer: 'Ana', parts: ['Yo', 'Ana'], cat: 'Transporte', date: '2026-12-29' },
+  // Pagué con tarjeta ARS algo en CLP: 10.000 CLP = 12.000 ARS
+  { type: 'gasto', amt: 10000, cur: 'CLP', payer: 'Yo', acc: 'tj-ARS', accAmt: L.convert(10000, 'CLP', 'ARS', rates), parts: ['Yo'], cat: 'Compras', date: '2026-12-29' },
+  // Beto me devuelve 10.000 CLP a mi virtual
+  { type: 'settle', from: 'Beto', to: 'Yo', amt: 10000, cur: 'CLP', acc: 'vi-CLP', accAmt: 10000 },
+  { type: 'adj', acc: 'ef-USD', amt: -1 },
+];
+
+const b = L.accBalances(movs);
+assert.strictEqual(b['ef-USD'], 399);
+assert.strictEqual(b['ef-CLP'], 55000);
+assert.strictEqual(b['tj-ARS'], -12000);
+assert.strictEqual(b['vi-CLP'], 10000);
+
+const g = L.groupBalances(movs).CLP;
+// Yo: +40000 pagué, -10000 mi parte cena, -10000 mi parte taxi, -10000 Beto me devolvió => 10000
+assert.strictEqual(g.Yo, 10000);
+assert.strictEqual(g.Ana, 20000 - 10000 - 10000);
+assert.strictEqual(g.Beto, 0);
+assert.strictEqual(g.Caro, -10000);
+const sum = Object.values(g).reduce((a, c) => a + c, 0);
+assert.ok(Math.abs(sum) < 1e-9, 'el grupo siempre suma 0');
+
+const s = L.settlements(L.groupBalances(movs));
+assert.deepStrictEqual(s, [{ cur: 'CLP', from: 'Caro', to: 'Yo', amt: 10000 }]);
+
+const sp = L.mySpend(movs);
+assert.strictEqual(sp.byCur.CLP, 10000 + 10000 + 10000);
+assert.strictEqual(L.mySpend(movs, '2026-12-28').byCur.CLP, 10000);
+assert.strictEqual(L.toUSD(sp.byCur, rates), 30);
+
+// División a medida: pagué 30.000 de súper, Ana debe 20.000, yo 10.000
+const custom = [{ type: 'gasto', amt: 30000, cur: 'CLP', payer: 'Yo', acc: 'ef-CLP', accAmt: 30000, parts: ['Yo', 'Ana'], shares: { Yo: 10000, Ana: 20000 }, cat: 'Súper', date: '2026-12-30' }];
+assert.deepStrictEqual(L.groupBalances(custom).CLP, { Yo: 20000, Ana: -20000 });
+assert.strictEqual(L.mySpend(custom).byCur.CLP, 10000);
+assert.strictEqual(L.accBalances(custom)['ef-CLP'], -30000);
+
+// Gasto personal no aparece en el balance de amigos
+assert.deepStrictEqual(L.groupBalances([movs.find(m => m.cat === 'Compras')]), {});
+
+console.log('OK');
