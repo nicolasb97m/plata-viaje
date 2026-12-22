@@ -194,10 +194,12 @@
   .cats input:checked + span { border-color:var(--pri); background:var(--pri-soft); color:var(--ink); }
   .cats input:focus-visible + span { outline:2px solid var(--pri); outline-offset:2px; }
   [hidden] { display:none !important; }
-  .scan { display:flex; align-items:center; gap:12px; margin-top:14px; padding:12px; border:1.5px dashed #C4CDF8; background:#F7F8FF; border-radius:16px; cursor:pointer; }
+  .scan { display:flex; align-items:center; gap:12px; width:100%; margin-top:14px; padding:12px; border:1.5px dashed #C4CDF8; background:#F7F8FF; border-radius:16px; text-align:left; }
   .scan b { display:block; font-size:14.5px; }
   .scan small { color:var(--mut); font-size:12.5px; }
-  .scan:focus-within { outline:2px solid var(--pri); outline-offset:2px; }
+  .paste-box { margin-top:6px; font-size:12.5px; color:var(--mut); }
+  .paste-box summary { cursor:pointer; font-weight:600; padding:4px 2px; }
+  .paste-box textarea { width:100%; margin:6px 0; font:13px var(--f); color:var(--ink); background:var(--soft); border:1px solid transparent; border-radius:12px; padding:10px; resize:vertical; }
   .link { background:none; border:0; color:var(--pri); font-weight:700; font-size:13.5px; padding:10px 0 0; }
   .item-row { padding:8px 0; }
   .item-row + .item-row { border-top:1px solid var(--line); }

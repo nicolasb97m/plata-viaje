@@ -57,27 +57,22 @@ assert.match(L.reminderText(st, 'morning', '2026-12-28')[1], /USD .* en total\. 
 assert.strictEqual(L.reminderText(null, 'night', '2026-12-28').length, 2);
 
 // Ticket
-const ticket = `SUPERMERCADO LIDER
-RUT 76.042.014-K
-BOLETA ELECTRONICA N° 123456
-FECHA 28/12/2026 HORA 20:15
-7801234567890 LECHE COLUN 1L      1.290
-PAN MARRAQUETA          $ 990
-CERVEZA ESCUDO 6PK 2 X 4.990   9.980
-DESCUENTO CERVEZA         -1.000
-PAPAS LAYS 250G           2.490
-SUBTOTAL                 13.750
-IVA 19%                   2.195
-TOTAL                 $ 13.750
-EFECTIVO                 20.000
-VUELTO                    6.250`;
-const r = L.parseReceipt(ticket);
-assert.deepStrictEqual(r.items, [
-  { n: 'LECHE COLUN 1L', p: 1290 }, { n: 'PAN MARRAQUETA', p: 990 }, { n: 'CERVEZA ESCUDO 6PK', p: 9980 },
-  { n: 'DESCUENTO CERVEZA', p: -1000 }, { n: 'PAPAS LAYS 250G', p: 2490 },
-]);
+// Respuesta típica de Claude, tal como llega al copiar o compartir
+const claude = `Líder Viña del Mar · 5 productos · total CLP 13.750
+\`\`\`json
+{"plata":1,"desc":"Líder Viña","cat":"Súper","cur":"CLP","total":13750,"date":"2026-12-28",
+ "items":[{"n":"Leche Colun 1L","p":1290},{"n":"Pan marraqueta","p":990},{"n":"Cerveza Escudo 6pk","p":9980},
+ {"n":"Descuento cerveza","p":-1000},{"n":"Papas Lays 250g","p":"2.490"}]}
+\`\`\``;
+const r = L.parseClaudeTicket(claude);
 assert.strictEqual(r.total, 13750);
-assert.strictEqual(L.parseReceipt('nada legible').total, 0);
+assert.strictEqual(r.items.length, 5);
+assert.deepStrictEqual(r.items[3], { n: 'Descuento cerveza', p: -1000 });
+assert.deepStrictEqual(r.items[4], { n: 'Papas Lays 250g', p: 2490 });
+assert.deepStrictEqual([r.cur, r.cat, r.date, r.desc], ['CLP', 'Súper', '2026-12-28', 'Líder Viña']);
+assert.throws(() => L.parseClaudeTicket('hola'), /No encontré/);
+assert.throws(() => L.parseClaudeTicket('{"total": 1'), /No encontré|incompleto/);
+assert.strictEqual(L.parseClaudeTicket('{"total":"12.500","cat":"Inventada"}').cat, '');
 
 // Reparto por productos, ajustado al total (propina 10%)
 const sh = L.itemShares([{ n: 'Pizza', p: 10000, who: ['Yo', 'Ana'] }, { n: 'Vino', p: 10000, who: ['Ana'] }], 22000);

@@ -95,25 +95,26 @@ function mySpend(movs, date) {
 const toUSD = (byCur, rates) =>
   Object.entries(byCur).reduce((s, [cur, v]) => s + convert(v, cur, 'USD', rates), 0);
 
-// Saca productos y total del texto de un ticket (OCR). Pensado para boletas chilenas: "LECHE 1L   1.290", "TOTAL $ 12.340".
-// ponytail: heurística por línea; tickets con columnas raras salen incompletos y se corrigen a mano en el formulario.
-function parseReceipt(text) {
-  const SKIP = /SUB\s*-?TOTAL|\bIVA\b|NETO|VUELTO|CAMBIO|EFECTIVO|TARJETA|D[EÉ]BITO|CR[EÉ]DITO|\bPAGO|R\.?U\.?T|BOLETA|FACTURA|FECHA|HORA|CAJA|CAJERO|TRANSAC|AUTORIZ|EXENTO|TELEF|FONO|N[º°]|ARTIC|\bITEMS?\b/i;
-  const items = [];
-  let total = null;
-  for (const raw of String(text).split('\n')) {
-    const line = raw.replace(/\s+/g, ' ').trim();
-    const mt = line.match(/^(.*?)[\s$]*(-?\d{1,3}(?:[.,]\d{3})+|-?\d{2,7})(?:[.,](\d{2}))?\s*[A-Z]{0,2}$/);
-    if (!mt) continue;
-    let p = Math.abs(Number(mt[2].replace(/[.,-]/g, ''))) + (mt[3] ? Number(mt[3]) / 100 : 0);
-    if (/\bTOTAL\b/i.test(line) && !/SUB/i.test(line)) { total = p; continue; }
-    if (SKIP.test(line)) continue;
-    const n = mt[1].replace(/^\d{4,}\s*/, '').replace(/\s\d+\s?[xX*]\s?\$?[\d.,]*$/, '').replace(/[$:]+$/, '').trim();
-    if (!/[A-Za-zÁÉÍÓÚÑáéíóúñ]{2,}/.test(n)) continue;
-    if (/DESC|DCTO|DSCTO|AHORRO|REBAJA/i.test(n) || mt[2].startsWith('-')) p = -p;
-    items.push({ n, p });
-  }
-  return { items, total: total ?? items.reduce((s, i) => s + i.p, 0) };
+// Lee el código que devuelve la skill de Claude (claude/ticket-plata-viaje/SKILL.md).
+// Tolera texto alrededor, bloques ```json``` y lo que agrega el "Compartir" de Android.
+const TICKET_CATS = ['Comida', 'Transporte', 'Alojamiento', 'Salidas', 'Súper', 'Compras', 'Otros'];
+function parseClaudeTicket(text) {
+  const s = String(text ?? ''), a = s.indexOf('{'), b = s.lastIndexOf('}');
+  if (a < 0 || b < a) throw new Error('No encontré el código del ticket. Copiá la respuesta completa de Claude.');
+  let d;
+  try { d = JSON.parse(s.slice(a, b + 1)); } catch { throw new Error('El código del ticket está incompleto. Copialo de nuevo.'); }
+  const num = v => typeof v === 'number' ? v : Number(String(v).replace(/[^\d.,-]/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'));
+  const items = (Array.isArray(d.items) ? d.items : []).map(i => Array.isArray(i) ? { n: i[0], p: num(i[1]) } : { n: i.n ?? i.nombre, p: num(i.p ?? i.precio) })
+    .filter(i => i.n && Number.isFinite(i.p)).map(i => ({ n: String(i.n).trim(), p: i.p }));
+  const total = num(d.total ?? items.reduce((x, i) => x + i.p, 0));
+  if (!(total > 0)) throw new Error('El ticket no tiene un total válido.');
+  return {
+    total, items,
+    cur: CURS.includes(d.cur) ? d.cur : 'CLP',
+    desc: d.desc ? String(d.desc).trim() : '',
+    cat: TICKET_CATS.includes(d.cat) ? d.cat : '',
+    date: /^\d{4}-\d{2}-\d{2}$/.test(d.date) ? d.date : '',
+  };
 }
 
 // Reparto por productos: cada producto entre quienes lo consumieron, ajustado al total real (propina, descuentos, etc.)
@@ -149,4 +150,4 @@ function reminderText(S, kind, today) {
 }
 
 if (typeof module !== 'undefined')
-  module.exports = { CURS, ACCS, ME, accCur, convert, shareOf, accBalances, groupBalances, settlements, mySpend, toUSD, reminderText, parseReceipt, itemShares };
+  module.exports = { CURS, ACCS, ME, accCur, convert, shareOf, accBalances, groupBalances, settlements, mySpend, toUSD, reminderText, parseClaudeTicket, itemShares };

@@ -32,7 +32,7 @@ const IC = {
   upload: '<path d="M12 3v12M7 10l5 5 5-5M20 14v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5"/>',
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
-  camera: '<path d="M3 8.5A2 2 0 0 1 5 6.5h2l1.5-2.5h7L17 6.5h2a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/>',
+  paste: '<rect x="8" y="2.5" width="8" height="4" rx="1"/><path d="M16 4.5h2a2 2 0 0 1 2 2V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2M8.5 12h7M8.5 16h5"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   chat: '<path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12z"/><path d="M8.5 10.5h7M8.5 14h4"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
@@ -388,54 +388,52 @@ function openForm(type = 'gasto', pre = {}) {
   if (!pre.amt) $('#frm [name=amt]')?.focus();
 }
 
-// ---------- ticket (OCR en el celu con Tesseract, se baja la primera vez) ----------
+// ---------- ticket leído por Claude (skill en claude/ticket-plata-viaje) ----------
 
-let tess;
-const loadTess = () => tess ??= new Promise((ok, ko) => {
-  const s = document.createElement('script');
-  s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
-  s.crossOrigin = 'anonymous';
-  s.onload = () => ok(window.Tesseract);
-  s.onerror = () => { tess = null; ko(new Error('No se pudo bajar el lector de tickets. La primera vez necesitás internet.')); };
-  document.head.append(s);
-});
-
-// Achica la foto y la pasa a gris con más contraste: lee mejor y mucho más rápido
-async function prepImage(file) {
-  const img = await createImageBitmap(file);
-  const k = Math.min(1, 1800 / Math.max(img.width, img.height));
-  const c = document.createElement('canvas');
-  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
-  const ctx = c.getContext('2d');
-  ctx.filter = 'grayscale(1) contrast(1.5)';
-  ctx.drawImage(img, 0, 0, c.width, c.height);
-  return c;
+// Completa el formulario de gasto abierto con el código que devuelve Claude
+function fillTicket(text) {
+  const h = $('#hint');
+  try {
+    const t = parseClaudeTicket(text);
+    const frm = $('#frm');
+    frm.amt.value = inputNum(t.total, t.cur);
+    frm.querySelector(`[name=cur][value=${t.cur}]`).checked = true;
+    frm.acc.value = 'ef-' + t.cur;
+    if (t.desc) frm.desc.value = t.desc;
+    if (t.cat) frm.querySelector(`[name=cat][value="${t.cat}"]`).checked = true;
+    if (t.date) frm.date.value = t.date;
+    $('#items').innerHTML = t.items.map(i => itemRow(i)).join('');
+    $('[data-paste-box]').open = false;
+    hint();
+    h.textContent = `✓ Cargué ${t.items.length} producto${t.items.length === 1 ? '' : 's'}. Revisá y guardá.`;
+  } catch (e) { h.textContent = e.message; h.classList.add('err'); }
 }
 
-async function scanTicket(file) {
-  const h = $('#hint'), say = (t, err) => { h.textContent = t; h.classList.toggle('err', !!err); };
+async function pasteTicket() {
   try {
-    say('Preparando el lector… (la primera vez tarda un poco)');
-    const T = await loadTess();
-    const img = await prepImage(file);
-    const { data } = await T.recognize(img, 'spa', {
-      logger: l => l.status === 'recognizing text' && say(`Leyendo ticket… ${Math.round(l.progress * 100)}%`),
-    });
-    const r = parseReceipt(data.text);
-    need(r.items.length || r.total, 'No pude leer el ticket. Probá con más luz, el ticket estirado y la foto de frente.');
-    const frm = $('#frm');
-    if (r.total) frm.amt.value = inputNum(r.total, 'CLP');
-    frm.querySelector('[name=cur][value=CLP]').checked = true;
-    $('#items').innerHTML = r.items.map(itemRow).join('');
-    if (!frm.desc.value) frm.desc.value = 'Ticket';
-    hint();
-    say(`✓ Leí ${r.items.length} producto${r.items.length === 1 ? '' : 's'}. Revisá nombres y precios antes de guardar.`);
-  } catch (e) { say(e.message, true); }
+    const text = await navigator.clipboard.readText();
+    need(text.trim(), 'empty');
+    fillTicket(text);
+  } catch {
+    // Sin permiso de portapapeles: se pega a mano
+    $('[data-paste-box]').open = true;
+    $('[data-paste-box] textarea').focus();
+  }
+}
+
+// Llegó compartido desde la app de Claude (share_target del manifest)
+function sharedTicket() {
+  const p = new URLSearchParams(location.search);
+  const text = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean).join('\n');
+  if (!text) return;
+  history.replaceState(null, '', location.pathname);
+  openForm('gasto');
+  fillTicket(text);
 }
 
 const itemRow = (it = {}) => `<div class="item-row">
   <div class="item-main"><input class="in-n" value="${esc(it.n)}" placeholder="Producto" aria-label="Producto" autocomplete="off">
-    <input class="in-p tab-num" inputmode="decimal" value="${it.p != null ? esc(inputNum(it.p, 'CLP')) : ''}" placeholder="0" aria-label="Precio" autocomplete="off">
+    <input class="in-p tab-num" inputmode="decimal" value="${Number.isFinite(it.p) ? (Number.isInteger(it.p) ? it.p : it.p.toFixed(2)) : ''}" placeholder="0" aria-label="Precio" autocomplete="off">
     <button type="button" class="x" data-rmitem aria-label="Quitar producto">${ic('x')}</button></div>
   <div class="item-who chips">${S.people.map(p => `<label title="${esc(p === ME ? 'Vos' : p)}"><input type="checkbox" class="in-w" value="${esc(p)}"${(it.who || S.people).includes(p) ? ' checked' : ''}><span>${avatar(p, true)}</span></label>`).join('')}</div>
 </div>`;
@@ -470,8 +468,10 @@ function renderForm() {
   const shared = !!f.shared, mode = f.mode || 'eq', parts = f.parts || S.people;
   let body;
   if (f.type === 'gasto') body = `
-    <label class="scan">${tile('camera', '#2F4BFF', '#EAEEFF', false)}<span><b>Escanear ticket</b><small>Sacale una foto y cargo productos y total</small></span>
-      <input type="file" accept="image/*" capture="environment" data-scan hidden></label>
+    <button type="button" class="scan" data-paste>${tile('paste', '#2F4BFF', '#EAEEFF', false)}<span><b>Pegar ticket de Claude</b><small>Mandale la foto a Claude, copiá su respuesta y tocá acá</small></span></button>
+    <details class="paste-box" data-paste-box><summary>Pegar a mano</summary>
+      <textarea rows="4" placeholder="Pegá acá la respuesta de Claude" aria-label="Respuesta de Claude"></textarea>
+      <button type="button" class="pill" data-usepaste>Usar</button></details>
     ${bigAmt('¿Cuánto gastaste?', 'amt', f.amt)}${curChips(cur)}
     ${lab('Categoría')}<div class="cats">${Object.entries(CAT).map(([c, [i, col, bg]]) =>
       `<label><input type="radio" name="cat" value="${c}"${on(c === (f.cat || 'Comida'))}><span>${tile(i, col, bg)}${c}</span></label>`).join('')}</div>
@@ -667,10 +667,11 @@ dlg.addEventListener('click', e => {
   if (e.target.closest('[data-delmov]')) { dlg.close(); delMov(F.editId); }
   if (e.target.closest('[data-additem]')) { $('#items').insertAdjacentHTML('beforeend', itemRow()); hint(); $('#items .item-row:last-child .in-n').focus(); }
   if (e.target.closest('[data-rmitem]')) { e.target.closest('.item-row').remove(); hint(); }
+  if (e.target.closest('[data-paste]')) pasteTicket();
+  if (e.target.closest('[data-usepaste]')) fillTicket($('[data-paste-box] textarea').value);
 });
 dlg.addEventListener('input', hint);
 dlg.addEventListener('change', e => {
-  if (e.target.dataset.scan !== undefined) { if (e.target.files[0]) scanTicket(e.target.files[0]); e.target.value = ''; return; }
   // Al cambiar la moneda, sugerir la cuenta de efectivo de esa moneda
   if (e.target.name === 'cur') { const acc = $('#frm [name=acc]'); if (acc) acc.value = 'ef-' + e.target.value; }
   hint();
@@ -763,3 +764,4 @@ navigator.storage?.persist?.(); // pide a Android que no borre los datos
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 saveForSW();
 render();
+sharedTicket();
