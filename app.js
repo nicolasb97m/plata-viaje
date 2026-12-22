@@ -421,15 +421,33 @@ async function pasteTicket() {
   }
 }
 
-// Llegó compartido desde la app de Claude (share_target del manifest)
-function sharedTicket() {
-  const p = new URLSearchParams(location.search);
-  const text = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean).join('\n');
-  if (!text) return;
-  history.replaceState(null, '', location.pathname);
-  openForm('gasto');
-  fillTicket(text);
+// Guarda el ticket como gasto personal con la cuenta de efectivo; después se edita si hace falta
+function autoTicket(t, src) {
+  const dup = S.movs.find(m => m.src === src);
+  if (dup) return toast('Ese ticket ya estaba cargado', 'Ver', () => editMov(dup.id));
+  const m = {
+    type: 'gasto', amt: t.total, cur: t.cur, desc: t.desc || 'Ticket', cat: t.cat || 'Otros',
+    payer: ME, parts: [ME], acc: 'ef-' + t.cur, accAmt: t.total, date: t.date || today(), id: Date.now(), src,
+  };
+  if (t.items.length) m.items = t.items;
+  S.movs.push(m);
+  tab = 'inicio';
+  save();
+  toast(`Guardado: ${m.desc} ${fmt(m.amt, m.cur)}`, 'Editar', () => editMov(m.id));
 }
+
+// Llega un ticket desde Claude: tocando el link (#t=...) o con Compartir (share_target del manifest)
+function incomingTicket() {
+  const p = new URLSearchParams(location.search), hash = location.hash;
+  const text = [p.get('title'), p.get('text'), p.get('url')].filter(Boolean).join('\n');
+  if (!hash.startsWith('#t=') && !text) return;
+  history.replaceState(null, '', location.pathname);
+  try {
+    if (hash.startsWith('#t=')) autoTicket(parseTicketLink(hash), hash.slice(0, 400));
+    else autoTicket(text.includes('{') ? parseClaudeTicket(text) : parseTicketLink(text.slice(text.indexOf('#t='))), text.slice(0, 400));
+  } catch (e) { toast(e.message); }
+}
+addEventListener('hashchange', incomingTicket); // si la app ya estaba abierta
 
 const itemRow = (it = {}) => `<div class="item-row">
   <div class="item-main"><input class="in-n" value="${esc(it.n)}" placeholder="Producto" aria-label="Producto" autocomplete="off">
@@ -630,6 +648,8 @@ function submit(e) {
   } catch (err) { $('#hint').textContent = err.message; $('#hint').classList.add('err'); return; }
   if (F.editId) {
     m.id = F.editId;
+    const src = S.movs.find(x => x.id === m.id)?.src;
+    if (src) m.src = src; // así el mismo link de Claude no lo duplica
     S.movs = S.movs.map(x => x.id === m.id ? m : x);
   } else {
     m.id = Date.now();
@@ -764,4 +784,4 @@ navigator.storage?.persist?.(); // pide a Android que no borre los datos
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 saveForSW();
 render();
-sharedTicket();
+incomingTicket();

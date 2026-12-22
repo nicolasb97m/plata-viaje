@@ -103,6 +103,19 @@ function parseClaudeTicket(text) {
   if (a < 0 || b < a) throw new Error('No encontré el código del ticket. Copiá la respuesta completa de Claude.');
   let d;
   try { d = JSON.parse(s.slice(a, b + 1)); } catch { throw new Error('El código del ticket está incompleto. Copialo de nuevo.'); }
+  return normTicket(d);
+}
+
+// Link que arma Claude: #t=DESC~CAT~CUR~TOTAL~FECHA~Producto:precio~Producto:precio  (espacios como "_")
+function parseTicketLink(hash) {
+  const s = String(hash ?? '').replace(/^#?t=/, '');
+  const dec = x => { try { return decodeURIComponent(x); } catch { return x; } };
+  const [desc, cat, cur, total, date, ...rest] = s.split('~').map(x => dec(x).replace(/_/g, ' ').trim());
+  const items = rest.map(x => { const k = x.lastIndexOf(':'); return k > 0 ? [x.slice(0, k), x.slice(k + 1)] : null; }).filter(Boolean);
+  return normTicket({ desc, cat, cur, total, date, items });
+}
+
+function normTicket(d) {
   const num = v => typeof v === 'number' ? v : Number(String(v).replace(/[^\d.,-]/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'));
   const items = (Array.isArray(d.items) ? d.items : []).map(i => Array.isArray(i) ? { n: i[0], p: num(i[1]) } : { n: i.n ?? i.nombre, p: num(i.p ?? i.precio) })
     .filter(i => i.n && Number.isFinite(i.p)).map(i => ({ n: String(i.n).trim(), p: i.p }));
@@ -150,4 +163,4 @@ function reminderText(S, kind, today) {
 }
 
 if (typeof module !== 'undefined')
-  module.exports = { CURS, ACCS, ME, accCur, convert, shareOf, accBalances, groupBalances, settlements, mySpend, toUSD, reminderText, parseClaudeTicket, itemShares };
+  module.exports = { CURS, ACCS, ME, accCur, convert, shareOf, accBalances, groupBalances, settlements, mySpend, toUSD, reminderText, parseClaudeTicket, parseTicketLink, itemShares };

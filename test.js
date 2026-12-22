@@ -74,6 +74,14 @@ assert.throws(() => L.parseClaudeTicket('hola'), /No encontré/);
 assert.throws(() => L.parseClaudeTicket('{"total": 1'), /No encontré|incompleto/);
 assert.strictEqual(L.parseClaudeTicket('{"total":"12.500","cat":"Inventada"}').cat, '');
 
+// Link de Claude (con lo que el navegador le hace a los acentos)
+const link = L.parseTicketLink('#t=Lider_Vi%C3%B1a~S%C3%BAper~CLP~13750~2026-12-28~Leche_Colun_1L:1290~Pan_marraqueta:990~Descuento_cerveza:-1000~Papas_Lays_250g:2490~Cerveza_Escudo_6pk:9980');
+assert.deepStrictEqual([link.desc, link.cat, link.cur, link.total, link.date], ['Lider Viña', 'Súper', 'CLP', 13750, '2026-12-28']);
+assert.deepStrictEqual(link.items[2], { n: 'Descuento cerveza', p: -1000 });
+assert.strictEqual(link.items.length, 5);
+assert.strictEqual(L.parseTicketLink('#t=Copec~Transporte~CLP~25.000~~').date, '');
+assert.throws(() => L.parseTicketLink('#t=algo'), /total/);
+
 // Reparto por productos, ajustado al total (propina 10%)
 const sh = L.itemShares([{ n: 'Pizza', p: 10000, who: ['Yo', 'Ana'] }, { n: 'Vino', p: 10000, who: ['Ana'] }], 22000);
 assert.deepStrictEqual(sh, { Yo: 5500, Ana: 16500 });
