@@ -2,7 +2,7 @@
 // Recordatorios: GitHub Actions manda un push {kind}, y acá se arma el texto con los datos del celu.
 importScripts('logic.js');
 
-const CACHE = 'plata-v10'; // subir junto con APP_VERSION de app.js
+const CACHE = 'plata-v11'; // subir junto con APP_VERSION de app.js
 const STATE = 'plata-state'; // copia de los datos que guarda app.js para armar los recordatorios
 const FILES = ['./', 'index.html', 'app.js', 'logic.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 

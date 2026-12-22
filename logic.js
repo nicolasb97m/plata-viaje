@@ -106,20 +106,38 @@ function parseClaudeTicket(text) {
   return normTicket(d);
 }
 
-// Link que arma Claude: #t=DESC~CAT~CUR~TOTAL~FECHA~Producto:precio~Producto:precio  (espacios como "_")
+// Link que arma Claude (espacios como "_"):
+// #t=DESC~CAT~CUR~TOTAL~FECHA~Producto:precio[:Ana+Beto]~...[~!pago=Ana][~!cuenta=tarjeta][~!entre=Yo+Ana+Beto]
 function parseTicketLink(hash) {
   const s = String(hash ?? '').replace(/^#?t=/, '');
   const dec = x => { try { return decodeURIComponent(x); } catch { return x; } };
   const [desc, cat, cur, total, date, ...rest] = s.split('~').map(x => dec(x).replace(/_/g, ' ').trim());
-  const items = rest.map(x => { const k = x.lastIndexOf(':'); return k > 0 ? [x.slice(0, k), x.slice(k + 1)] : null; }).filter(Boolean);
-  return normTicket({ desc, cat, cur, total, date, items });
+  const d = { desc, cat, cur, total, date, items: [] };
+  for (const x of rest) {
+    if (x.startsWith('!')) {
+      const k = x.indexOf('=');
+      if (k > 0) d[x.slice(1, k).trim().toLowerCase()] = x.slice(k + 1).trim();
+      continue;
+    }
+    const [n, p, who] = x.split(':');
+    if (n && p !== undefined) d.items.push({ n, p, who });
+  }
+  return normTicket(d);
 }
 
+// Lista de nombres: "Ana+Beto" o ["Ana","Beto"]
+const names = v => (Array.isArray(v) ? v : String(v ?? '').split('+')).map(x => String(x).trim()).filter(Boolean);
+
+// Montos: "1290", "12,50", "1.290,50", "12.5" (punto seguido de 3 cifras = separador de miles)
+const ticketNum = v => typeof v === 'number' ? v
+  : Number(String(v).replace(/[^\d.,-]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+
 function normTicket(d) {
-  const num = v => typeof v === 'number' ? v : Number(String(v).replace(/[^\d.,-]/g, '').replace(/\.(?=\d{3}\b)/g, '').replace(',', '.'));
-  const items = (Array.isArray(d.items) ? d.items : []).map(i => Array.isArray(i) ? { n: i[0], p: num(i[1]) } : { n: i.n ?? i.nombre, p: num(i.p ?? i.precio) })
-    .filter(i => i.n && Number.isFinite(i.p)).map(i => ({ n: String(i.n).trim(), p: i.p }));
-  const total = num(d.total ?? items.reduce((x, i) => x + i.p, 0));
+  const items = (Array.isArray(d.items) ? d.items : [])
+    .map(i => Array.isArray(i) ? { n: i[0], p: ticketNum(i[1]), who: i[2] } : { n: i.n ?? i.nombre, p: ticketNum(i.p ?? i.precio), who: i.who ?? i.quien })
+    .filter(i => i.n && Number.isFinite(i.p))
+    .map(i => { const it = { n: String(i.n).trim(), p: i.p }, w = names(i.who); if (w.length) it.who = w; return it; });
+  const total = ticketNum(d.total ?? items.reduce((x, i) => x + i.p, 0));
   if (!(total > 0)) throw new Error('El ticket no tiene un total válido.');
   return {
     total, items,
@@ -127,7 +145,19 @@ function normTicket(d) {
     desc: d.desc ? String(d.desc).trim() : '',
     cat: TICKET_CATS.includes(d.cat) ? d.cat : '',
     date: /^\d{4}-\d{2}-\d{2}$/.test(d.date) ? d.date : '',
+    payer: String(d.pago ?? d.payer ?? '').trim(),
+    acc: String(d.cuenta ?? d.acc ?? '').trim(),
+    between: names(d.entre ?? d.between),
   };
+}
+
+// "tarjeta", "Tarjeta ARS", "mercado pago", "efectivo USD" → id de cuenta. Sin moneda: la del gasto (tarjeta en CLP no existe → USD).
+function accFromText(text, cur) {
+  const t = String(text ?? '').toLowerCase();
+  const tipo = /tarj|cr[eé]d|d[eé]b|visa|master/.test(t) ? 'tj' : /virt|mercado|mp\b|app|transf|billetera/.test(t) ? 'vi' : 'ef';
+  const c = (t.match(/\b(ars|clp|usd)\b/) || [])[1]?.toUpperCase() || cur;
+  const id = `${tipo}-${c}`;
+  return ACCS.some(a => a.id === id) ? id : `${tipo}-USD`;
 }
 
 // Reparto por productos: cada producto entre quienes lo consumieron, ajustado al total real (propina, descuentos, etc.)
@@ -163,4 +193,4 @@ function reminderText(S, kind, today) {
 }
 
 if (typeof module !== 'undefined')
-  module.exports = { CURS, ACCS, ME, accCur, convert, shareOf, accBalances, groupBalances, settlements, mySpend, toUSD, reminderText, parseClaudeTicket, parseTicketLink, itemShares };
+  module.exports = { CURS, ACCS, ME, accCur, convert, shareOf, accBalances, groupBalances, settlements, mySpend, toUSD, reminderText, parseClaudeTicket, parseTicketLink, accFromText, itemShares };

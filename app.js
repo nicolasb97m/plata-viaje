@@ -1,6 +1,6 @@
 // UI. La plata se calcula en logic.js.
 const KEY = 'plata-viaje-v1';
-const APP_VERSION = 10; // subir junto con CACHE de sw.js
+const APP_VERSION = 11; // subir junto con CACHE de sw.js
 // Clave pública VAPID; la privada está en el secret VAPID_PRIVATE del repo (ver .github/workflows/recordatorios.yml)
 const VAPID = 'BFxT9mz3_zt7sUOezUlzHq_NaDZvvSq4F0BEIg5iYHq_PNGq6RXoyWn6T6Y3toau5hJxCP9PdAHbsCuY16sPb-Y';
 
@@ -57,14 +57,16 @@ const app = $('#app'), dlg = $('#dlg');
 const today = () => new Date().toLocaleDateString('sv'); // YYYY-MM-DD local
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const num = (n, cur) => {
-  const d = cur === 'USD' ? 2 : 0;
+  // Pesos sin centavos si es redondo; con centavos (12,50) si los tiene
+  const d = cur === 'USD' || Math.abs(n - Math.round(n)) >= 0.005 ? 2 : 0;
   return Math.abs(n).toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d });
 };
 const fmt = (n, cur) => { const r = num(n, cur); return (n < 0 && /[1-9]/.test(r) ? '-' : '') + cur + ' ' + r; };
 const money = (n, cur) => S.hide ? cur + ' •••••' : fmt(n, cur);
 const cls = n => n < -0.005 ? 'neg' : n > 0.005 ? 'pos' : '';
 const accName = id => { const a = ACCS.find(a => a.id === id); return `${a.tipo} ${a.cur}`; };
-const inputNum = (n, cur) => cur === 'USD' ? n.toFixed(2) : String(Math.round(n));
+// Para precargar inputs: hasta 2 decimales, con coma ("12,5"); parseNum lo vuelve a leer igual
+const inputNum = n => String(Math.round(n * 100) / 100).replace('.', ',');
 const inCur = (byCur, cur) => convert(toUSD(byCur, S.rates), 'USD', cur, S.rates);
 const avatar = (p, xs) => {
   const i = S.people.indexOf(p), [c, bg] = AVC[(i < 0 ? p.length : i) % AVC.length];
@@ -392,22 +394,22 @@ function openForm(type = 'gasto', pre = {}) {
 
 // ---------- ticket leído por Claude (skill en claude/ticket-plata-viaje) ----------
 
-// Completa el formulario de gasto abierto con el código que devuelve Claude
+// Clave para no cargar dos veces el mismo link (el navegador a veces lo codifica distinto)
+const srcKey = s => { try { return decodeURIComponent(s).slice(0, 400); } catch { return s.slice(0, 400); } };
+
+// Lo pegado desde Claude (link o código): se guarda directo, igual que tocando el link
 function fillTicket(text) {
   const h = $('#hint');
   try {
+    const k = text.indexOf('#t=');
+    if (k >= 0) {
+      const link = text.slice(k).split(/[\s)\]]/)[0];
+      dlg.close();
+      return autoTicket(parseTicketLink(link), srcKey(link));
+    }
     const t = parseClaudeTicket(text);
-    const frm = $('#frm');
-    frm.amt.value = inputNum(t.total, t.cur);
-    frm.querySelector(`[name=cur][value=${t.cur}]`).checked = true;
-    frm.acc.value = 'ef-' + t.cur;
-    if (t.desc) frm.desc.value = t.desc;
-    if (t.cat) frm.querySelector(`[name=cat][value="${t.cat}"]`).checked = true;
-    if (t.date) frm.date.value = t.date;
-    $('#items').innerHTML = t.items.map(i => itemRow(i)).join('');
-    $('[data-paste-box]').open = false;
-    hint();
-    h.textContent = `✓ Cargué ${t.items.length} producto${t.items.length === 1 ? '' : 's'}. Revisá y guardá.`;
+    dlg.close();
+    autoTicket(t, srcKey(text.trim()));
   } catch (e) { h.textContent = e.message; h.classList.add('err'); }
 }
 
@@ -423,19 +425,52 @@ async function pasteTicket() {
   }
 }
 
-// Guarda el ticket como gasto personal con la cuenta de efectivo; después se edita si hace falta
+// Guarda el gasto que armó Claude. Sin indicaciones: gasto tuyo en efectivo. Con indicaciones: quién pagó,
+// con qué cuenta y cómo se divide (entre quiénes, o cada producto entre quienes lo consumieron).
 function autoTicket(t, src) {
   const dup = S.movs.find(m => m.src === src);
   if (dup) return toast('Ese ticket ya estaba cargado', 'Ver', () => editMov(dup.id));
-  const m = {
-    type: 'gasto', amt: t.total, cur: t.cur, desc: t.desc || 'Ticket', cat: t.cat || 'Otros',
-    payer: ME, parts: [ME], acc: 'ef-' + t.cur, accAmt: t.total, date: t.date || today(), id: Date.now(), src,
+
+  // Nombres de Claude → personas del grupo (sin importar mayúsculas ni tildes); los nuevos se agregan
+  const added = [];
+  const who = n => {
+    const k = norm(n);
+    if (['yo', 'mi', 'vos', 'me'].includes(k) || (S.myName && k === norm(S.myName))) return ME;
+    const p = S.people.find(p => norm(p) === k);
+    if (p) return p;
+    const nuevo = n.trim().replace(/^./, c => c.toUpperCase());
+    S.people.push(nuevo); added.push(nuevo);
+    return nuevo;
   };
-  if (t.items.length) m.items = t.items;
+  const uniq = list => [...new Set(list.map(who))];
+
+  const payer = t.payer ? who(t.payer) : ME;
+  const between = uniq(t.between);
+  const m = { type: 'gasto', amt: t.total, cur: t.cur, desc: t.desc || 'Ticket', cat: t.cat || 'Otros', payer, parts: [ME], date: t.date || today(), src };
+  if (t.items.length) m.items = t.items.map(i => ({ ...i, who: i.who && uniq(i.who) }));
+  if (m.items?.some(i => i.who)) {
+    // Por productos: los que no tienen a nadie asignado van entre "entre" o entre todo el grupo
+    const rest = between.length ? between : [...S.people];
+    m.items.forEach(i => { i.who ||= rest; });
+    m.shares = Object.fromEntries(Object.entries(itemShares(m.items, m.amt)).filter(([, x]) => x > 0.005));
+    m.parts = Object.keys(m.shares);
+    m.mode = 'items';
+  } else if (between.length) {
+    m.parts = between;
+  } else if (payer !== ME) {
+    m.parts = [...S.people]; // pagó otro y no dijo cómo: entre todos
+  }
+  if (m.items) m.items.forEach(i => { if (!i.who) delete i.who; });
+  if (payer === ME) {
+    m.acc = accFromText(t.acc, m.cur);
+    m.accAmt = convert(m.amt, m.cur, accCur(m.acc), S.rates);
+  }
+  m.id = Date.now();
   S.movs.push(m);
   tab = 'inicio';
   save();
-  toast(`Guardado: ${m.desc} ${fmt(m.amt, m.cur)}`, 'Editar', () => editMov(m.id));
+  const split = m.mode === 'items' ? ' · por productos' : m.parts.length > 1 ? ` · entre ${m.parts.length}` : '';
+  toast(`Guardado: ${m.desc} ${fmt(m.amt, m.cur)}${split}${added.length ? ` · agregué a ${added.join(', ')}` : ''}`, 'Editar', () => editMov(m.id));
 }
 
 // Llega un ticket desde Claude: tocando el link (#t=...) o con Compartir (share_target del manifest)
@@ -445,15 +480,15 @@ function incomingTicket() {
   if (!hash.startsWith('#t=') && !text) return;
   history.replaceState(null, '', location.pathname);
   try {
-    if (hash.startsWith('#t=')) autoTicket(parseTicketLink(hash), hash.slice(0, 400));
-    else autoTicket(text.includes('{') ? parseClaudeTicket(text) : parseTicketLink(text.slice(text.indexOf('#t='))), text.slice(0, 400));
+    if (hash.startsWith('#t=')) autoTicket(parseTicketLink(hash), srcKey(hash));
+    else { openForm('gasto'); fillTicket(text); }
   } catch (e) { toast(e.message); }
 }
 addEventListener('hashchange', incomingTicket); // si la app ya estaba abierta
 
 const itemRow = (it = {}) => `<div class="item-row">
   <div class="item-main"><input class="in-n" value="${esc(it.n)}" placeholder="Producto" aria-label="Producto" autocomplete="off">
-    <input class="in-p tab-num" inputmode="decimal" value="${Number.isFinite(it.p) ? (Number.isInteger(it.p) ? it.p : it.p.toFixed(2)) : ''}" placeholder="0" aria-label="Precio" autocomplete="off">
+    <input class="in-p tab-num" inputmode="decimal" value="${Number.isFinite(it.p) ? inputNum(it.p) : ''}" placeholder="0" aria-label="Precio" autocomplete="off">
     <button type="button" class="x" data-rmitem aria-label="Quitar producto">${ic('x')}</button></div>
   <div class="item-who chips">${S.people.map(p => `<label title="${esc(p === ME ? 'Vos' : p)}"><input type="checkbox" class="in-w" value="${esc(p)}"${(it.who || S.people).includes(p) ? ' checked' : ''}><span>${avatar(p, true)}</span></label>`).join('')}</div>
 </div>`;

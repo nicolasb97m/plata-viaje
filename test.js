@@ -82,6 +82,19 @@ assert.strictEqual(link.items.length, 5);
 assert.strictEqual(L.parseTicketLink('#t=Copec~Transporte~CLP~25.000~~').date, '');
 assert.throws(() => L.parseTicketLink('#t=algo'), /total/);
 
+// Decimales con coma y reparto indicado por el usuario
+const ag = L.parseTicketLink('#t=Bar_La_Piojera~Salidas~CLP~45500,50~~Terremoto:12000,50:Yo+Beto+Juan~Papas:6000~Pisco_sour:27500:Yo+Beto+Juan~!pago=Ana~!entre=Yo+Ana+Beto+Juan+Caro+Sofi~!cuenta=tarjeta');
+assert.strictEqual(ag.total, 45500.5);
+assert.deepStrictEqual(ag.items[0], { n: 'Terremoto', p: 12000.5, who: ['Yo', 'Beto', 'Juan'] });
+assert.deepStrictEqual(ag.items[1], { n: 'Papas', p: 6000 });
+assert.deepStrictEqual([ag.payer, ag.acc, ag.between.length], ['Ana', 'tarjeta', 6]);
+assert.strictEqual(L.parseTicketLink('#t=X~Otros~ARS~1.234,56~~').total, 1234.56);
+assert.strictEqual(L.parseTicketLink('#t=X~Otros~USD~12.5~~').total, 12.5);
+assert.strictEqual(L.accFromText('tarjeta', 'CLP'), 'tj-USD');
+assert.strictEqual(L.accFromText('Tarjeta ARS', 'CLP'), 'tj-ARS');
+assert.strictEqual(L.accFromText('mercado pago', 'ARS'), 'vi-ARS');
+assert.strictEqual(L.accFromText('', 'CLP'), 'ef-CLP');
+
 // Reparto por productos, ajustado al total (propina 10%)
 const sh = L.itemShares([{ n: 'Pizza', p: 10000, who: ['Yo', 'Ana'] }, { n: 'Vino', p: 10000, who: ['Ana'] }], 22000);
 assert.deepStrictEqual(sh, { Yo: 5500, Ana: 16500 });
