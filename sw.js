@@ -2,7 +2,7 @@
 // Recordatorios: GitHub Actions manda un push {kind}, y acá se arma el texto con los datos del celu.
 importScripts('logic.js');
 
-const CACHE = 'plata-v9';
+const CACHE = 'plata-v10'; // subir junto con APP_VERSION de app.js
 const STATE = 'plata-state'; // copia de los datos que guarda app.js para armar los recordatorios
 const FILES = ['./', 'index.html', 'app.js', 'logic.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
@@ -15,12 +15,21 @@ self.addEventListener('activate', e => e.waitUntil(
   caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE && k !== STATE).map(k => caches.delete(k)))).then(() => self.clients.claim())
 ));
 
+// Archivos de la app: primero internet (así siempre está la última versión), con 3 s de límite por si el roaming
+// anda lento; sin conexión, la copia guardada. Lo de otros sitios (fuentes): primero la copia.
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  const own = new URL(e.request.url).origin === location.origin;
   e.respondWith(caches.open(CACHE).then(async c => {
-    const hit = await c.match(e.request, { ignoreSearch: true });
-    const net = fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; }).catch(() => hit);
-    return hit || net;
+    const hit = () => c.match(e.request, { ignoreSearch: true });
+    const net = fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; });
+    net.catch(() => {});
+    if (!own) return (await hit()) || net;
+    try {
+      return (await Promise.race([net, new Promise(ok => setTimeout(ok, 3000))])) || (await hit()) || await net;
+    } catch {
+      return (await hit()) || Response.error();
+    }
   }));
 });
 

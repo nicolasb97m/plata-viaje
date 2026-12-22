@@ -1,5 +1,6 @@
 // UI. La plata se calcula en logic.js.
 const KEY = 'plata-viaje-v1';
+const APP_VERSION = 10; // subir junto con CACHE de sw.js
 // Clave pública VAPID; la privada está en el secret VAPID_PRIVATE del repo (ver .github/workflows/recordatorios.yml)
 const VAPID = 'BFxT9mz3_zt7sUOezUlzHq_NaDZvvSq4F0BEIg5iYHq_PNGq6RXoyWn6T6Y3toau5hJxCP9PdAHbsCuY16sPb-Y';
 
@@ -360,7 +361,8 @@ function vAjustes() {
     <input type="file" id="imp" accept=".json,.txt,application/json,text/plain" hidden>
   </div>
   <div class="sec"><h2>Datos</h2></div>
-  <button class="btn danger" data-act="wipe">${ic('trash')}Borrar todos los datos</button>`;
+  <button class="btn danger" data-act="wipe">${ic('trash')}Borrar todos los datos</button>
+  <div class="note" style="text-align:center;margin-top:18px">Plata Viaje · versión ${APP_VERSION}</div>`;
 }
 
 function render() {
@@ -781,7 +783,12 @@ $('#nav').addEventListener('click', e => { const b = e.target.closest('[data-tab
 $('#fab').addEventListener('click', () => openForm());
 
 navigator.storage?.persist?.(); // pide a Android que no borre los datos
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator) {
+  // Si se instala una versión nueva mientras la app está abierta, recargar una vez para usarla ya
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) location.reload(); });
+  navigator.serviceWorker.register('sw.js');
+}
 saveForSW();
 render();
 incomingTicket();
