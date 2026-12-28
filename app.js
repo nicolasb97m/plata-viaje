@@ -1,6 +1,6 @@
 // UI. La plata se calcula en logic.js.
 const KEY = 'plata-viaje-v1';
-const APP_VERSION = 11; // subir junto con CACHE de sw.js
+const APP_VERSION = 12; // subir junto con CACHE de sw.js
 // Clave pública VAPID; la privada está en el secret VAPID_PRIVATE del repo (ver .github/workflows/recordatorios.yml)
 const VAPID = 'BFxT9mz3_zt7sUOezUlzHq_NaDZvvSq4F0BEIg5iYHq_PNGq6RXoyWn6T6Y3toau5hJxCP9PdAHbsCuY16sPb-Y';
 
@@ -34,6 +34,7 @@ const IC = {
   trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/>',
   shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
   paste: '<rect x="8" y="2.5" width="8" height="4" rx="1"/><path d="M16 4.5h2a2 2 0 0 1 2 2V20a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2h2M8.5 12h7M8.5 16h5"/>',
+  camera: '<path d="M3 8.5A2 2 0 0 1 5 6.5h2l1.5-2.5h7L17 6.5h2a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="12" cy="13" r="3.5"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   chat: '<path d="M21 12a8.5 8.5 0 0 1-12.6 7.4L3 21l1.6-5.2A8.5 8.5 0 1 1 21 12z"/><path d="M8.5 10.5h7M8.5 14h4"/>',
   bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/>',
@@ -96,7 +97,7 @@ function parseNum(s) {
   return Number(s);
 }
 
-let S = load(), tab = 'inicio', F = null;
+let S = load(), tab = 'inicio', F = null, conv = '';
 
 function load() {
   try {
@@ -258,6 +259,16 @@ function vInicio() {
       .map(([t, l, i, c, bg]) => `<button data-new="${t}">${tile(i, c, bg, false)}${l}</button>`).join('')}
   </div>
 
+  <div class="sec"><h2>¿Cuánto es en argentinos?</h2></div>
+  <div class="card">
+    <label class="scan" style="margin-top:0">${tile('camera', '#2F4BFF', '#EAEEFF', false)}<span><b>Sacale foto a un precio</b><small>Leo el número y te lo paso a ARS</small></span>
+      <input type="file" accept="image/*" capture="environment" data-pricecam hidden></label>
+    <div class="conv"><span>CLP</span><input id="conv" class="tab-num" inputmode="decimal" placeholder="0" value="${esc(conv)}" autocomplete="off" aria-label="Precio en pesos chilenos"></div>
+    <div class="conv out"><span>ARS</span><b id="conv-ars" class="tab-num">${convArs()}</b></div>
+    <div class="hint" id="conv-hint"></div>
+    <div class="note">CLP 1.000 = ${fmt(convert(1000, 'CLP', 'ARS', S.rates), 'ARS')}. La cotización se cambia en Ajustes.</div>
+  </div>
+
   <div class="sec"><h2>Mis cuentas</h2></div>
   <div class="wallets">
     ${Object.entries(WAL).map(([t, [i, c, bg]]) => {
@@ -288,6 +299,48 @@ function vInicio() {
   <div class="sec"><h2>Últimos movimientos</h2>${S.movs.length > 5 ? '<button data-go="movs">Ver todo</button>' : ''}</div>
   ${S.movs.length ? txList(sortMovs(S.movs).slice(0, 5))
     : empty('inn', 'Empezá cargando lo que llevás', 'Tocá “Cargar” y anotá la plata de cada cuenta.')}`;
+}
+
+// ---------- conversor rápido CLP → ARS (OCR en el celu con Tesseract, se baja la primera vez) ----------
+
+const convArs = () => { const n = parseNum(conv); return n > 0 ? num(convert(n, 'CLP', 'ARS', S.rates), 'ARS') : '—'; };
+
+let tess;
+const loadTess = () => tess ??= new Promise((ok, ko) => {
+  const s = document.createElement('script');
+  s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
+  s.crossOrigin = 'anonymous';
+  const fail = () => { tess = null; ko(new Error('No se pudo bajar el lector. La primera vez necesitás internet.')); };
+  s.onload = () => window.Tesseract.createWorker('eng').then(ok, fail);
+  s.onerror = fail;
+  document.head.append(s);
+});
+
+// Achica la foto y la pasa a gris con más contraste: lee mejor y mucho más rápido
+async function prepImage(file) {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  const ctx = c.getContext('2d');
+  ctx.filter = 'grayscale(1) contrast(1.5)';
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
+async function scanPrice(file) {
+  const h = $('#conv-hint'), say = (t, err) => { h.textContent = t; h.classList.toggle('err', !!err); };
+  try {
+    say('Leyendo el precio… (la primera vez tarda un poco)');
+    const w = await loadTess();
+    const { data } = await w.recognize(await prepImage(file));
+    const n = pickPrice(data.words.map(x => ({ text: x.text, h: x.bbox.y1 - x.bbox.y0 })));
+    need(n > 0, 'No encontré un precio. Encuadrá el cartel entero, con luz y de frente, o escribilo abajo.');
+    conv = num(n, 'CLP');
+    $('#conv').value = conv;
+    $('#conv-ars').textContent = convArs();
+    say('✓ Leí CLP ' + num(n, 'CLP') + '. Si no es ese, corregilo abajo.');
+  } catch (e) { say(e.message, true); }
 }
 
 function vMovs() {
@@ -801,13 +854,17 @@ app.addEventListener('click', e => {
   }
 });
 app.addEventListener('change', e => {
+  if ('pricecam' in e.target.dataset) { if (e.target.files[0]) scanPrice(e.target.files[0]); e.target.value = ''; }
   if (e.target.id === 'imp' && e.target.files[0]) importar(e.target.files[0]);
   const c = e.target.dataset.rate;
   if (c) { const n = parseNum(e.target.value); if (n > 0) { S.rates[c] = n; save(); } }
   if ('myname' in e.target.dataset) { S.myName = e.target.value.trim(); save(); }
 });
 // Solo se redibuja la lista, así el teclado no se cierra mientras buscás
-app.addEventListener('input', e => { if (e.target.id === 'q') { q = e.target.value; $('#movlist').innerHTML = movList(); } });
+app.addEventListener('input', e => {
+  if (e.target.id === 'q') { q = e.target.value; $('#movlist').innerHTML = movList(); }
+  if (e.target.id === 'conv') { conv = e.target.value; $('#conv-ars').textContent = convArs(); }
+});
 app.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'newp') $('[data-act=addp]').click();
   if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.edit) { e.preventDefault(); e.target.click(); }

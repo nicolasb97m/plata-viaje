@@ -2,7 +2,7 @@
 // Recordatorios: GitHub Actions manda un push {kind}, y acá se arma el texto con los datos del celu.
 importScripts('logic.js');
 
-const CACHE = 'plata-v11'; // subir junto con APP_VERSION de app.js
+const CACHE = 'plata-v12'; // subir junto con APP_VERSION de app.js
 const STATE = 'plata-state'; // copia de los datos que guarda app.js para armar los recordatorios
 const FILES = ['./', 'index.html', 'app.js', 'logic.js', 'manifest.json', 'icon-192.png', 'icon-512.png'];
 
@@ -22,7 +22,8 @@ self.addEventListener('fetch', e => {
   const own = new URL(e.request.url).origin === location.origin;
   e.respondWith(caches.open(CACHE).then(async c => {
     const hit = () => c.match(e.request, { ignoreSearch: true });
-    const net = fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; });
+    // opaque: archivos del lector de precios (Tesseract) que se bajan de jsDelivr, así anda sin internet
+    const net = fetch(e.request).then(r => { if (r.ok || r.type === 'opaque') c.put(e.request, r.clone()); return r; });
     net.catch(() => {});
     if (!own) return (await hit()) || net;
     try {

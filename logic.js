@@ -169,6 +169,22 @@ function itemShares(items, amt) {
   return sh;
 }
 
+// Precio de una etiqueta leída por OCR: el número con la letra más alta (el precio grande), ej "$4.990" → 4990.
+// Si alguno tiene "$", gana entre esos (así "1kg" o "500g" no le ganan al precio).
+function pickPrice(words) {
+  let best = null;
+  for (const w of words) {
+    // Pesos chilenos no tienen centavos: puntos y comas son siempre miles ("$12,990" también es 12990)
+    // y si el OCR confunde letras parecidas dentro de un número ("$4.99O", "$l.990") las corrige
+    let raw = String(w.text ?? '');
+    if (/\d/.test(raw)) raw = raw.replace(/[OoDQ]/g, '0').replace(/[lI|]/g, '1');
+    const t = raw.replace(/\D/g, '');
+    const n = t ? Number(t) : NaN, $ = raw.includes('$');
+    if (n > 0 && (!best || $ > best.$ || ($ === best.$ && w.h > best.h))) best = { n, h: w.h, $ };
+  }
+  return best ? best.n : NaN;
+}
+
 // Texto de los recordatorios (lo usa el service worker al recibir el push). kind: 'morning' | 'night'
 function reminderText(S, kind, today) {
   if (!S || !S.movs) return kind === 'morning'
@@ -193,4 +209,4 @@ function reminderText(S, kind, today) {
 }
 
 if (typeof module !== 'undefined')
-  module.exports = { CURS, ACCS, ME, accCur, convert, shareOf, accBalances, groupBalances, settlements, mySpend, toUSD, reminderText, parseClaudeTicket, parseTicketLink, accFromText, itemShares };
+  module.exports = { CURS, ACCS, ME, accCur, convert, shareOf, accBalances, groupBalances, settlements, mySpend, toUSD, reminderText, parseClaudeTicket, parseTicketLink, accFromText, itemShares, pickPrice };

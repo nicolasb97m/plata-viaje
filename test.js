@@ -99,4 +99,12 @@ assert.strictEqual(L.accFromText('', 'CLP'), 'ef-CLP');
 const sh = L.itemShares([{ n: 'Pizza', p: 10000, who: ['Yo', 'Ana'] }, { n: 'Vino', p: 10000, who: ['Ana'] }], 22000);
 assert.deepStrictEqual(sh, { Yo: 5500, Ana: 16500 });
 
+// Precio de etiqueta: gana el número más grande en la foto
+assert.strictEqual(L.pickPrice([{ text: 'Oferta', h: 30 }, { text: '$4.990', h: 80 }, { text: '1kg', h: 20 }]), 4990);
+assert.strictEqual(L.pickPrice([{ text: '$12.990.-', h: 50 }, { text: '$15.990', h: 20 }]), 12990);
+assert.strictEqual(L.pickPrice([{ text: '1kg', h: 40 }, { text: '$4.990', h: 25 }]), 4990);
+assert.strictEqual(L.pickPrice([{ text: '$12,990', h: 25 }]), 12990);
+assert.strictEqual(L.pickPrice([{ text: '$l2.99O', h: 25 }]), 12990);
+assert.ok(Number.isNaN(L.pickPrice([{ text: 'Precio', h: 40 }])));
+
 console.log('OK');
